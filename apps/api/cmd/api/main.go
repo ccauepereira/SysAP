@@ -126,8 +126,31 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	mfaHandler := identity.NewMFAHandler(databasePool)
 	recoveryHandler := identity.NewPasswordRecoveryHandler(databasePool, recoveryPepper)
 
-	trainingGroupHandler := academy.NewCreateTrainingGroupHandler(databasePool)
-	handler := httpserver.New(databaseChecker, logger, configuration.DatabasePingTimeout, authMiddleware, meHandler, invitationHandler, activationHandler, loginHandler, sessionHandler, mfaHandler, recoveryHandler, trainingGroupHandler)
+	trainingGroupHandler := academy.NewTrainingGroupsHandler(databasePool)
+	trainingSessionsHandler := academy.NewTrainingSessionsHandler(databasePool)
+	athleteSessionsHandler := academy.NewAthleteSessionsHandler(databasePool)
+	athleteNoticesHandler := academy.NewAthleteTrainingNoticesHandler(databasePool)
+	athleteAdminHandler := identity.NewAthleteAdminHandler(databasePool)
+	generalNoticesAdminHandler := academy.NewGeneralNoticesAdminHandler(databasePool)
+	generalNoticesAthleteHandler := academy.NewGeneralNoticesAthleteHandler(databasePool)
+	financeSettingsHandler := academy.NewFinanceSettingsHandler(databasePool)
+	financeChargesHandler := academy.NewFinanceChargesHandler(databasePool)
+	financePaymentHandler := academy.NewFinancePaymentHandler(databasePool)
+	athleteFinanceHandler := academy.NewAthleteFinanceHandler(databasePool)
+	attendanceOpenHandler := academy.NewAttendanceOpenHandler(databasePool)
+	attendanceAdminHandler := academy.NewAttendanceAdminHandler(databasePool)
+	attendanceAthleteHandler := academy.NewAttendanceAthleteHandler(databasePool)
+	evaluationsAdminHandler := academy.NewEvaluationsAdminHandler(databasePool)
+	evaluationsAthleteHandler := academy.NewEvaluationsAthleteHandler(databasePool)
+	guardianPepper := os.Getenv("SYSAP_GUARDIAN_ACTIVATION_PEPPER")
+	if guardianPepper == "" && (configuration.Environment == "development" || configuration.Environment == "local") {
+		guardianPepper = "local-dev-only-guardian-activation-pepper-32bytes"
+	}
+	if len(guardianPepper) < 32 {
+		return errors.New("SYSAP_GUARDIAN_ACTIVATION_PEPPER must be configured with at least 32 bytes outside local development")
+	}
+	guardianHandler := identity.NewGuardianHandler(databasePool, guardianPepper, logger)
+	handler := httpserver.New(databaseChecker, logger, configuration.DatabasePingTimeout, authMiddleware, meHandler, invitationHandler, activationHandler, loginHandler, sessionHandler, mfaHandler, recoveryHandler, trainingGroupHandler, trainingSessionsHandler, athleteSessionsHandler, athleteAdminHandler, athleteNoticesHandler, generalNoticesAdminHandler, generalNoticesAthleteHandler, financeSettingsHandler, financeChargesHandler, financePaymentHandler, athleteFinanceHandler, attendanceOpenHandler, attendanceAdminHandler, attendanceAthleteHandler, evaluationsAdminHandler, evaluationsAthleteHandler, guardianHandler)
 	server := httpserver.NewServer(configuration.HTTPAddress, handler)
 	serverErrors := make(chan error, 1)
 

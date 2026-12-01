@@ -3,11 +3,27 @@ import { createServer } from "node:http";
 import test from "node:test";
 
 import {
+  assertIntegrationRunner,
   initializeIntegrationDatabase,
   integrationAPIEnvironment,
 } from "./integration-setup.mjs";
 import { assertNoSensitiveRuntimeDetails } from "./integration-contracts.mjs";
 import { OwnedProcesses, repositoryRoot, waitForLocalHTTP } from "./local-runtime.mjs";
+
+test("blocks destructive integration outside the ephemeral GitHub Actions runner", () => {
+  assert.throws(
+    () => assertIntegrationRunner({ CI: "true", GITHUB_ACTIONS: "false" }),
+    /runner efêmero do GitHub Actions/,
+  );
+  assert.throws(
+    () => assertIntegrationRunner({ CI: "false", GITHUB_ACTIONS: "true" }),
+    /runner efêmero do GitHub Actions/,
+  );
+});
+
+test("allows destructive integration on the GitHub Actions runner", () => {
+  assert.doesNotThrow(() => assertIntegrationRunner({ CI: "true", GITHUB_ACTIONS: "true" }));
+});
 
 async function withHTTPServer(handler, callback) {
   const server = createServer(handler);

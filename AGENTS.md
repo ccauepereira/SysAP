@@ -19,6 +19,9 @@ Leia antes de alterar código, respeitando a seguinte precedência:
 
 Se houver conflito entre documentos históricos e as decisões aprovadas de produto, prevalece a decisão atual. Pare e explique o conflito antes de prosseguir; nunca altere uma decisão arquitetural silenciosamente.
 
+Para escolher e executar verificações, siga `docs/testing-policy.md`. O mapa
+curto, as decisões atuais e as pendências estão em `docs/architecture.md`.
+
 ## Roadmap Canônico do SysAP
 
 Toda entrega no repositório deve respeitar rigorosamente as fases canônicas do produto:
@@ -26,10 +29,13 @@ Toda entrega no repositório deve respeitar rigorosamente as fases canônicas do
 - **Fase 1 — Fundação, Identidade e Acesso:**
   Infraestrutura básica (Go, PostgreSQL, Supabase local), autenticação, MFA administrativo, RBAC/RLS, matrícula institucional, fluxos de ativação (presencial/e-mail) e recuperação de acesso. Inclui o fluxo mínimo operacional para cadastrar e ativar um atleta.
   *Estado:* Fluxo principal homologado manualmente pelo usuário; a recuperação presencial de senha ainda aguarda homologação manual e os testes de banco exigem ambiente isolado.
-- **Fase 2 — Operação da Academia (Próxima Fase):**
-  Gestão operacional do dia a dia: atletas, turmas, treinadores, responsáveis legais, horários, sessões de treinamento e controle de presença. Priorizar fluxos administrativos completos e utilizáveis pela interface web.
-- **Fase 3 — Gestão Financeira:**
-  Mensalidades, pagamentos, cobranças, inadimplência, competências financeiras e relatórios.
+- **Fase 2 — Operação da Academia e experiência do atleta:**
+  Gestão operacional de atletas, turmas, treinadores, responsáveis, horários e
+  presença; experiência cotidiana do atleta; financeiro básico, incluindo
+  mensalidades e avisos no painel. Aproveitar o painel administrativo existente.
+- **Fase 3 — Evolução Financeira:**
+  Ampliação financeira posterior ao básico da Fase 2, conforme decisões de
+  produto e contratos aprovados para cada entrega.
 - **Fase 4 — Estabilização e Lançamento:**
   Homologação final, correções, testes integrados e de estresse, segurança, documentação e implantação operacional para lançamento.
 - **Evolução Posterior (Pós-Núcleo Operacional e Financeiro):**
@@ -41,6 +47,10 @@ Toda entrega no repositório deve respeitar rigorosamente as fases canônicas do
 - Para mudanças complexas, apresente um plano curto antes de editar.
 - Implemente estritamente a fase ou o corte vertical solicitado. Não expanda escopo para fases futuras sem autorização explícita.
 - Faça alterações pequenas, coesas e fáceis de revisar.
+- Identifique critérios de aceitação e investigue o fluxo afetado pelo mapa;
+  amplie para consumidores, contratos, migrations e permissões quando necessário.
+- Se houver vários agentes, atribua cada arquivo a um responsável e serialize
+  operações que compartilhem contrato, lockfile, banco, serviços ou builds.
 - Não esconda decisões atrás de abstrações genéricas ou código excessivamente sofisticado.
 - Explique os arquivos alterados, as decisões tomadas e os comandos de verificação executados.
 - Não faça commit, push, deploy, migração remota ou alteração em produção sem pedido explícito.
@@ -109,7 +119,9 @@ Execute apenas os comandos existentes no repositório. Quando os módulos forem 
 - Contrato: validação do OpenAPI.
 - Infra: migrations aplicáveis do zero em banco local limpo.
 
-Antes de finalizar, revise o diff e informe qualquer teste que não pôde ser executado.
+Antes de executar testes que escrevam dados, comprove o isolamento conforme
+`docs/testing-policy.md`. Antes de finalizar, revise o diff e informe resultados,
+testes não executados, riscos e pendências.
 
 ## Definição de pronto
 

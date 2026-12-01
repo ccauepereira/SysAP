@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Card } from "@/features/product/product-ui";
-import { AthleteInvitationForm, type TeamOption } from "@/features/admin/athlete-invitation-form";
+import { AthleteInvitationForm, type GuardianOption, type TeamOption } from "@/features/admin/athlete-invitation-form";
 import { getAccessToken } from "@/lib/auth/cookies";
 import { requireSession } from "@/lib/auth/session";
 
@@ -51,10 +51,23 @@ async function getActiveTeams(
   }
 }
 
+async function getActiveGuardians(organizationId: string): Promise<GuardianOption[] | null> {
+  try {
+    const token = await getAccessToken();
+    if (!token) return null;
+    const response = await fetch(`${process.env.SYSAP_API_BASE_URL || "http://127.0.0.1:8080"}/v1/organizations/${encodeURIComponent(organizationId)}/guardians`, { headers: { Authorization: `Bearer ${token}`, "X-Organization-ID": organizationId }, cache: "no-store" });
+    if (!response.ok) return null;
+    const data = await response.json() as { items?: Array<{ profile_id?: unknown; name?: unknown; status?: unknown; invitation_id?: unknown; access_identifier?: unknown }> };
+    if (!Array.isArray(data.items)) return null;
+    return data.items.map((item) => typeof item.profile_id === "string" && typeof item.name === "string" ? { profile_id: item.profile_id, name: item.name, ...(typeof item.status === "string" ? { status: item.status } : {}), ...(typeof item.invitation_id === "string" ? { invitation_id: item.invitation_id } : {}), ...(typeof item.access_identifier === "string" ? { access_identifier: item.access_identifier } : {}) } : null).filter((item): item is GuardianOption => item !== null);
+  } catch { return null; }
+}
+
 export default async function NewAthletePage() {
   const user = await requireSession();
   if (user.role !== "owner" && user.role !== "trainer") redirect("/");
   const teams = await getActiveTeams(user.organizationId);
+  const guardians = await getActiveGuardians(user.organizationId);
 
   return (
     <div className="product-page">
@@ -91,7 +104,7 @@ export default async function NewAthletePage() {
             </p>
           </div>
         ) : (
-          <AthleteInvitationForm teams={teams.teams} />
+          <AthleteInvitationForm teams={teams.teams} guardians={guardians ?? []} />
         )}
       </Card>
     </div>

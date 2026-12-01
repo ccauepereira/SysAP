@@ -29,7 +29,15 @@ export async function POST(request: NextRequest) {
     const required = ["full_name", "phone_e164", "email", "birth_date", "locality", "team_id", "football_position", "enrollment_delivery_channel"];
     if (required.some((key) => typeof body[key] !== "string" || String(body[key]).trim() === "")) return NextResponse.json({ error: "validation_failed" }, { status: 422 });
     if (body.enrollment_delivery_channel !== "email" && body.enrollment_delivery_channel !== "manual") return NextResponse.json({ error: "validation_failed" }, { status: 422 });
-    const normalizedBody = { ...body, phone_e164: normalizePhoneE164(String(body.phone_e164)) };
+    const guardians = body.guardians;
+    if (guardians !== undefined && (!Array.isArray(guardians) || guardians.length > 4 || guardians.some((value) => {
+      if (typeof value !== "object" || value === null) return true;
+      const guardian = value as Record<string, unknown>;
+      const existing = typeof guardian.existing_profile_id === "string" && guardian.existing_profile_id.length > 0;
+      const hasNew = typeof guardian.full_name === "string" && guardian.full_name.trim().length > 0 && typeof guardian.email === "string" && guardian.email.trim().length > 0;
+      return existing === hasNew || typeof guardian.relationship_label !== "string" || guardian.relationship_label.trim().length === 0;
+    }))) return NextResponse.json({ error: "validation_failed" }, { status: 422 });
+    const normalizedBody = { ...body, phone_e164: normalizePhoneE164(String(body.phone_e164)), ...(guardians === undefined ? {} : { guardians }) };
     const apiUrl = process.env.SYSAP_API_BASE_URL || "http://127.0.0.1:8080";
     const response = await fetch(`${apiUrl}/v1/organizations/${session.user.organizationId}/athlete-invitations`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", "X-Organization-ID": session.user.organizationId, "Idempotency-Key": idempotencyKey }, body: JSON.stringify(normalizedBody), cache: "no-store" });
     if (!response.ok) {
@@ -42,7 +50,7 @@ export async function POST(request: NextRequest) {
       }
       return NextResponse.json({ error: apiCode || (response.status === 503 ? "service_unavailable" : response.status === 403 ? "access_denied" : "invitation_failed") }, { status: response.status });
     }
-    const result = await response.json() as { invitation_id?: string; profile_id?: string; enrollment_number?: string; status?: string; expires_at?: string; delivery_channel?: string; delivery_status?: string };
+    const result = await response.json() as { invitation_id?: string; profile_id?: string; enrollment_number?: string; status?: string; expires_at?: string; delivery_channel?: string; delivery_status?: string; guardians?: unknown };
     return NextResponse.json({
       invitation_id: result.invitation_id,
       profile_id: result.profile_id,
@@ -51,6 +59,7 @@ export async function POST(request: NextRequest) {
       expires_at: result.expires_at,
       delivery_channel: result.delivery_channel,
       delivery_status: result.delivery_status,
+      ...(Array.isArray(result.guardians) ? { guardians: result.guardians } : {}),
     }, { status: 201, headers: { "Cache-Control": "no-store" } });
   } catch {
     return NextResponse.json({ error: "service_unavailable" }, { status: 503 });

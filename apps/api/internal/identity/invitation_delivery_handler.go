@@ -3,9 +3,13 @@ package identity
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"net/mail"
+	"strings"
 	"time"
 
 	"github.com/ccauepereira/SysAP/apps/api/internal/platform/auth"
@@ -26,9 +30,103 @@ func (h *invitationHandler) serveDeliveryRoute(w http.ResponseWriter, r *http.Re
 		h.getDeliveryStatus(w, r)
 	case http.MethodPost:
 		h.resendInvitation(w, r)
+	case http.MethodPatch:
+		if strings.HasSuffix(r.URL.Path, "/contact") {
+			h.updatePendingContact(w, r)
+			return
+		}
+		w.WriteHeader(http.StatusMethodNotAllowed)
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
 	}
+}
+
+func (h *invitationHandler) updatePendingContact(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	ctx := r.Context()
+	requestID := httpserver.RequestIDFromContext(ctx)
+	identity, dbIdentity, orgID, invitationID, ok := h.deliveryContext(w, r)
+	if !ok {
+		return
+	}
+	var request struct {
+		Email string `json:"email"`
+		Phone string `json:"phone_e164"`
+	}
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&request) != nil || decoder.Decode(&struct{}{}) != io.EOF {
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: errorDetail{Code: "invalid_request", Message: "invalid contact details", RequestID: requestID}})
+		return
+	}
+	request.Email = strings.TrimSpace(request.Email)
+	request.Phone = normalizePhoneE164(request.Phone)
+	parsedEmail, emailErr := mail.ParseAddress(request.Email)
+	if emailErr != nil || parsedEmail.Address != request.Email || validateE164(request.Phone) != nil {
+		writeJSON(w, http.StatusUnprocessableEntity, errorResponse{Error: errorDetail{Code: "validation_failed", Message: "contact details are invalid", RequestID: requestID}})
+		return
+	}
+
+	var appErr string
+	err := authorization.WithMembershipContext(ctx, h.databasePool, dbIdentity, orgID, identity.ProfileID.String(), func(tx pgx.Tx, membership authorization.Membership) error {
+		if err := h.requireInvitationOwner(ctx, tx, identity, string(membership.Role)); err != nil {
+			return err
+		}
+		if err := validateActiveInvitationOrganization(ctx, tx, orgID); err != nil {
+			return err
+		}
+		var invitationStatus, athleteStatus string
+		var expiresAt time.Time
+		var authUserID pgtype.UUID
+		if err := tx.QueryRow(ctx, `
+			select i.status, i.expires_at, ap.status, p.auth_user_id
+			from app.activation_invitations i
+			join app.athlete_profiles ap on ap.id=i.profile_id
+			join app.profiles p on p.id=ap.id
+			where i.id=$1 and i.organization_id=$2
+			for update of i, ap`, invitationID, orgID).Scan(&invitationStatus, &expiresAt, &athleteStatus, &authUserID); err != nil {
+			return err
+		}
+		if invitationStatus != "pending" || athleteStatus != "pending_activation" || authUserID.Valid || !expiresAt.After(h.clock().UTC()) {
+			appErr = "contact_change_not_allowed"
+			return nil
+		}
+		if _, err := tx.Exec(ctx, `select set_config('sysap.activation_flow', 'true', true)`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `update app.athlete_profiles set email=$1, phone_e164=$2, updated_at=$3 where id=(select profile_id from app.activation_invitations where id=$4 and organization_id=$5)`, request.Email, request.Phone, h.clock().UTC(), invitationID, orgID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `update app.activation_challenges set invalidated_at=$1 where invitation_id=$2 and invalidated_at is null`, h.clock().UTC(), invitationID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `update app.activation_proofs set consumed_at=$1 where invitation_id=$2 and kind='final' and consumed_at is null`, h.clock().UTC(), invitationID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `insert into app.security_audit_events (organization_id,actor_profile_id,event_type,result,reason_code,resource_type,resource_id,request_id,network_fingerprint,metadata) values ($1,$2,'athlete_contact_corrected','accepted','pending_activation_contact_correction','activation_invitation',$3,$4,'','{}'::jsonb)`, orgID, membership.ProfileID, invitationID.String(), requestID)
+		return err
+	})
+	if errors.Is(err, authorization.ErrUnauthorized) || err == pgx.ErrNoRows {
+		writeJSON(w, http.StatusNotFound, errorResponse{Error: errorDetail{Code: "resource_not_found", Message: "resource not found", RequestID: requestID}})
+		return
+	}
+	if errors.Is(err, errMFARequired) {
+		writeJSON(w, http.StatusForbidden, errorResponse{Error: errorDetail{Code: "mfa_required", Message: "multi-factor authentication is required", RequestID: requestID}})
+		return
+	}
+	if errors.Is(err, errInvitationForbidden) {
+		writeJSON(w, http.StatusForbidden, errorResponse{Error: errorDetail{Code: "access_denied", Message: "access denied", RequestID: requestID}})
+		return
+	}
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, errorResponse{Error: errorDetail{Code: "internal_error", Message: "an internal error occurred", RequestID: requestID}})
+		return
+	}
+	if appErr != "" {
+		writeJSON(w, http.StatusConflict, errorResponse{Error: errorDetail{Code: appErr, Message: "invitation contact cannot be changed in its current state", RequestID: requestID}})
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *invitationHandler) deliveryContext(w http.ResponseWriter, r *http.Request) (auth.AuthenticatedContext, database.AuthenticatedContext, string, uuid.UUID, bool) {

@@ -60,19 +60,20 @@ PostgreSQL diretamente.
 ```text
 apps/api/             API Go em monolito modular
 apps/web/             dashboard responsivo do treinador
-apps/mobile/          Flutter/Dart + adapters Kotlin/Swift futuros (ainda ausente)
+apps/mobile/          reservado para o futuro app Flutter/Dart (ainda não criado)
 assets/brand/         identidade visual canonica
 contracts/openapi/    contrato HTTP da API
-docs/                 arquitetura, design e seguranca
+docs/                 mapa técnico e política de testes
 infra/supabase/       configuracao, migration e seed local
 scripts/              orquestracao e gates locais
 .github/workflows/    CI sem deploy
 ```
 
-O aplicativo futuro usara Flutter/Dart para Android e iOS. Kotlin ficara apenas
-atras de adapters Android, como Health Connect, e Swift atras de adapters Apple,
-como HealthKit. `apps/mobile` ainda nao foi criado. Nao existe aplicativo de
-smartwatch no MVP.
+O aplicativo mobile Flutter/Dart para Android e iOS ainda não foi criado. A
+experiência Web cotidiana do atleta e fluxos operacionais da Fase 2 existem na
+árvore atual, mas ainda dependem de homologação integrada e manual antes de
+serem considerados prontos para lançamento. Integrações de dispositivos
+permanecem posteriores; não há aplicativo de smartwatch no MVP.
 
 ## Pre-requisitos
 
@@ -107,7 +108,7 @@ considerados aprovados sem instância descartável isolada. Não execute
 pnpm dev
 ```
 
-O comando verifica as portas, inicia o banco quando necessario, gera e le a
+O comando verifica as portas, inicia o banco quando necessario, le a
 configuracao local sem `source` ou `eval`, compila/inicia a API em
 `http://127.0.0.1:8080` e inicia o Web em `http://127.0.0.1:3000`. Ctrl+C encerra
 somente API e Web criados pelo comando. O banco e parado apenas quando o proprio
@@ -115,7 +116,9 @@ comando o iniciou.
 
 ## Execucao manual em terminais separados
 
-Terminal 1, banco local:
+Terminal 1, banco local. Os comandos abaixo incluem reset: use-os somente em
+uma instância descartável com isolamento comprovado, conforme
+`docs/testing-policy.md`. Não os execute no banco compartilhado.
 
 ```sh
 pnpm db:start
@@ -136,9 +139,9 @@ Terminal 3, Web:
 pnpm dev:web
 ```
 
-Ao terminar, interrompa API e Web com Ctrl+C e execute `pnpm db:stop`. Os
-scripts manuais tambem mantem listeners somente em loopback e nunca imprimem a
-URL do banco.
+Ao terminar, interrompa os processos criados com Ctrl+C. Execute `pnpm db:stop`
+somente após confirmar que a stack descartável pertence a esta execução. Os
+scripts manuais mantêm listeners em loopback e não imprimem a URL do banco.
 
 ## Banco local
 
@@ -212,12 +215,14 @@ pnpm security:dependencies
 pnpm security:secrets
 ```
 
+Consulte `docs/testing-policy.md` antes de escolher ou executar estes comandos.
 `pnpm check` verifica formato Go sem reescrever, modulos, vet, testes com race,
 build da API, lint/typecheck/testes/build Web, OpenAPI e scripts. Ele nao inicia
 o banco. `test:integration` exige a stack inicialmente parada, aplica migrations
 do zero, exercita PostgreSQL real, API e Web, valida `/healthz` (200), `/readyz`
-(200 e 503 quando o banco para) e a rota pública `/login` (200), e limpa tudo
-mesmo em falha. A interface atual não expõe uma rota pública com contrato
+(200 e 503 quando o banco para) e a rota pública `/login` (200), e tenta limpar
+os recursos criados mesmo em falha. Stack parada não comprova isolamento de
+volumes. A interface atual não expõe uma rota pública com contrato
 observável para o estado de degradação do backend; essa condição não é declarada
 como coberta pela integração Web.
 
@@ -231,8 +236,8 @@ os endpoints futuros permanecem com `x-sysap-implementation-status: planned`:
 pnpm openapi:lint
 ```
 
-O lint nao publica documentacao. Testes Go preservam os corpos aprovados byte a
-byte e a integracao comprova o comportamento real.
+O lint não publica documentação nem comprova sozinho o comportamento da API.
+Confira a cobertura dos testes de contrato e integração, inclusive SKIPs.
 
 ## Variaveis de ambiente
 
@@ -268,7 +273,8 @@ Variaveis usadas nesta fase:
 Revise `git diff --cached` antes de todo commit. O gate Gitleaks verifica o
 estado atual e o historico com saida redigida. Se houver vazamento, revogue ou
 rotacione primeiro; apagar no commit seguinte nao remove o valor do historico.
-Detalhes estao em `docs/security/development-security.md`.
+As regras gerais estão em `AGENTS.md` e a seleção segura dos checks em
+`docs/testing-policy.md`.
 
 ## Solucao de problemas do Docker no Ubuntu
 
@@ -303,18 +309,19 @@ O planejamento do produto segue o roadmap oficial em 4 fases:
    - Ativação presencial e remota com códigos efêmeros;
    - Recuperação de senha sem enumeração de contas e com revogação de sessões;
    - Fluxo mínimo funcional de criação de turmas e convites de atletas.
-2. **Fase 2 — Operação da Academia** *(Próxima fase prioritária)*:
+2. **Fase 2 — Operação da Academia e experiência do atleta** *(Próxima fase prioritária)*:
    - Gestão operacional completa de atletas e elenco;
    - Gestão de turmas e horários de treinamento;
    - Gestão de treinadores e equipe técnica;
    - Cadastro e vínculo de responsáveis legais;
    - Sessões de treinamento e controle de presença;
-   - Operações e cadastros administrativos diretamente pelo painel web.
-3. **Fase 3 — Gestão Financeira**:
-   - Mensalidades, planos e assinaturas;
-   - Registro de pagamentos e liquidação de parcelas;
-   - Cobranças e controle de inadimplência;
-   - Competências financeiras e relatórios analíticos de receita.
+   - Operações e cadastros administrativos diretamente pelo painel web;
+   - Experiência Web cotidiana do atleta e financeiro básico, incluindo
+     mensalidades e avisos, implementados na árvore atual e ainda sujeitos à
+     homologação integrada/manual.
+3. **Fase 3 — Evolução Financeira**:
+   - Ampliação posterior ao financeiro básico, conforme decisões de produto e
+     contratos aprovados para cada entrega.
 4. **Fase 4 — Estabilização e Lançamento**:
    - Homologação final integrada de ponta a ponta;
    - Auditorias completas de segurança e conformidade;

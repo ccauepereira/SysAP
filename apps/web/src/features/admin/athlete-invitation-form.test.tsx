@@ -49,6 +49,35 @@ describe("AthleteInvitationForm delivery recovery", () => {
       enrollment_delivery_channel: "manual",
     });
   });
+
+  it("submits an explicitly authorized guardian account for an athlete under 15", async () => {
+    vi.stubGlobal("crypto", { randomUUID: vi.fn(() => "40000000-0000-4000-8000-000000000006") });
+    const fetchMock = vi.spyOn(global, "fetch").mockResolvedValueOnce(new Response(JSON.stringify({
+      ...invitation,
+      enrollment_number: "2026000002",
+      delivery_channel: "manual",
+      delivery_status: "not_applicable",
+      guardians: [{ profile_id: "50000000-0000-4000-8000-000000000001", invitation_id: "60000000-0000-4000-8000-000000000001", access_identifier: "2026000003", status: "pending_activation" }],
+    }), { status: 201 }));
+    render(<AthleteInvitationForm teams={teams} />);
+    fillRequiredFields();
+    fireEvent.change(screen.getByLabelText("Data de nascimento"), { target: { value: "2015-01-15" } });
+    fireEvent.change(screen.getByLabelText("Nome do responsável"), { target: { value: "Responsável fictício" } });
+    fireEvent.change(screen.getByLabelText("E-mail exclusivo do responsável"), { target: { value: "guardian@example.test" } });
+    fireEvent.change(screen.getByLabelText("Vínculo com o atleta"), { target: { value: "responsável legal" } });
+    fireEvent.click(screen.getByLabelText("Responsável legal"));
+    fireEvent.submit(screen.getByRole("button", { name: /Criar convite/ }).closest("form")!);
+
+    expect(await screen.findByText("Identificador do responsável: 2026000003")).toBeVisible();
+    const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)) as { guardians?: Array<Record<string, unknown>> };
+    expect(body.guardians).toEqual([{
+      full_name: "Responsável fictício",
+      email: "guardian@example.test",
+      relationship_label: "responsável legal",
+      is_legal_guardian: true,
+      has_financial_access: false,
+    }]);
+  });
   it("keeps the account pending and offers only an explicit resend after a definitive failure", async () => {
     vi.stubGlobal("crypto", { randomUUID: vi.fn(() => "40000000-0000-4000-8000-000000000001") });
     const fetchMock = vi.spyOn(global, "fetch")

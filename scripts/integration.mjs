@@ -14,6 +14,7 @@ import {
   waitForWeb,
 } from "./local-runtime.mjs";
 import {
+  assertIntegrationRunner,
   initializeIntegrationDatabase,
   integrationAPIEnvironment,
 } from "./integration-setup.mjs";
@@ -38,6 +39,7 @@ function assertExactAPIContract(result, expectedBody) {
 }
 
 async function main() {
+  assertIntegrationRunner();
   await assertPortAvailable("127.0.0.1", 8080);
   await assertPortAvailable("127.0.0.1", 3000);
   const environment = await initializeIntegrationDatabase(database);

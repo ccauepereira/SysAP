@@ -57,11 +57,17 @@ type mockAuthAdmin struct {
 func (m *mockAuthAdmin) CreateUser(ctx context.Context, phone, password string) (uuid.UUID, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.err != nil {
+		return uuid.Nil, m.err
+	}
 	return m.createdID, m.err
 }
 func (m *mockAuthAdmin) CreateUserWithEmail(ctx context.Context, email, phone, password string) (uuid.UUID, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.err != nil {
+		return uuid.Nil, m.err
+	}
 	return m.createdID, m.err
 }
 func (m *mockAuthAdmin) DeleteUser(ctx context.Context, id uuid.UUID) error {
@@ -497,6 +503,101 @@ func TestActivationComplete(t *testing.T) {
 		handler.ServeHTTP(rec2, req2)
 		if rec2.Code != http.StatusUnauthorized { // Because proof is not found -> invalid_proof -> fail()
 			t.Errorf("expected 401 Unauthorized on reuse, got %d", rec2.Code)
+		}
+	})
+
+	t.Run("existing Auth identity is a conflict and does not consume activation proof", func(t *testing.T) {
+		pool, teardown, _, profileID, invID := setupActivationIntegrationTest(t)
+		defer teardown()
+		proof := "0123456789abcdef0123456789abcdef0123456789abcdef"
+		mac := hmac.New(sha256.New, []byte("test-pepper"))
+		_, _ = mac.Write([]byte(proof))
+		adminPool, err := pgxpool.New(context.Background(), os.Getenv("SYSAP_TEST_DATABASE_URL"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer adminPool.Close()
+		if _, err := adminPool.Exec(context.Background(), `insert into app.activation_challenges(athlete_profile_id, invitation_id, otp_hmac, expires_at, activation_proof_hmac, proof_expires_at) values($1,$2,'fixture',now()+interval '10 minutes',$3,now()+interval '10 minutes')`, profileID, invID, mac.Sum(nil)); err != nil {
+			t.Fatal("could not prepare synthetic activation proof")
+		}
+		handler := newActivationHandler(pool, []byte("test-pepper"), &mockOTPProvider{}, &mockAuthAdmin{err: errAuthIdentityConflict}, slog.Default(), time.Now)
+		body, _ := json.Marshal(map[string]string{"activation_proof": proof, "password": "fixture-only-password1234!!"})
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/v1/activation/complete", bytes.NewReader(body)))
+		if response.Code != http.StatusConflict {
+			t.Fatalf("identity collision status = %d, want %d", response.Code, http.StatusConflict)
+		}
+		if bytes.Contains(response.Body.Bytes(), []byte("email_exists")) || bytes.Contains(response.Body.Bytes(), []byte("account already exists")) {
+			t.Fatal("activation conflict response disclosed provider or account-existence details")
+		}
+		var proofAvailable bool
+		if err := adminPool.QueryRow(context.Background(), `select exists(select 1 from app.activation_challenges where athlete_profile_id=$1 and proof_consumed_at is null)`, profileID).Scan(&proofAvailable); err != nil || !proofAvailable {
+			t.Fatal("failed Auth provisioning consumed the student's one-time proof")
+		}
+		var status string
+		if err := adminPool.QueryRow(context.Background(), `select status from app.athlete_profiles where id=$1`, profileID).Scan(&status); err != nil || status != "pending_activation" {
+			t.Fatal("failed Auth provisioning changed athlete activation state")
+		}
+	})
+
+	t.Run("provider weak-password rejection is a validation error and preserves proof", func(t *testing.T) {
+		pool, teardown, _, profileID, invID := setupActivationIntegrationTest(t)
+		defer teardown()
+		adminPool, err := pgxpool.New(context.Background(), os.Getenv("SYSAP_TEST_DATABASE_URL"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer adminPool.Close()
+		proof := "fedcba9876543210fedcba9876543210fedcba9876543210"
+		mac := hmac.New(sha256.New, []byte("test-pepper"))
+		_, _ = mac.Write([]byte(proof))
+		if _, err := adminPool.Exec(context.Background(), `insert into app.activation_challenges(athlete_profile_id, invitation_id, otp_hmac, expires_at, activation_proof_hmac, proof_expires_at) values($1,$2,'fixture',now()+interval '10 minutes',$3,now()+interval '10 minutes')`, profileID, invID, mac.Sum(nil)); err != nil {
+			t.Fatal("could not prepare synthetic activation proof")
+		}
+		handler := newActivationHandler(pool, []byte("test-pepper"), &mockOTPProvider{}, &mockAuthAdmin{err: errAuthWeakPassword}, slog.Default(), time.Now)
+		body, _ := json.Marshal(map[string]string{"activation_proof": proof, "password": "fixture-only-password1234!!"})
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/v1/activation/complete", bytes.NewReader(body)))
+		if response.Code != http.StatusUnprocessableEntity || !bytes.Contains(response.Body.Bytes(), []byte(`"password_policy_mismatch"`)) {
+			t.Fatalf("weak password response status/body = %d/%s", response.Code, response.Body.String())
+		}
+		var proofAvailable bool
+		if err := adminPool.QueryRow(context.Background(), `select exists(select 1 from app.activation_challenges where athlete_profile_id=$1 and proof_consumed_at is null)`, profileID).Scan(&proofAvailable); err != nil || !proofAvailable {
+			t.Fatal("provider password rejection consumed the student's proof")
+		}
+	})
+
+	t.Run("provider unavailable diagnostics contain only safe fields", func(t *testing.T) {
+		pool, teardown, _, profileID, invID := setupActivationIntegrationTest(t)
+		defer teardown()
+		adminPool, err := pgxpool.New(context.Background(), os.Getenv("SYSAP_TEST_DATABASE_URL"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer adminPool.Close()
+		proof := "0123456789abcdef0123456789abcdef0123456789abcdef"
+		mac := hmac.New(sha256.New, []byte("test-pepper"))
+		_, _ = mac.Write([]byte(proof))
+		if _, err := adminPool.Exec(context.Background(), `insert into app.activation_challenges(athlete_profile_id, invitation_id, otp_hmac, expires_at, activation_proof_hmac, proof_expires_at) values($1,$2,'fixture',now()+interval '10 minutes',$3,now()+interval '10 minutes')`, profileID, invID, mac.Sum(nil)); err != nil {
+			t.Fatal("could not prepare synthetic activation proof")
+		}
+		var logOutput bytes.Buffer
+		logger := slog.New(slog.NewTextHandler(&logOutput, nil))
+		handler := newActivationHandler(pool, []byte("test-pepper"), &mockOTPProvider{}, &mockAuthAdmin{err: &authProviderFailure{status: http.StatusInternalServerError, code: "unclassified"}}, logger, time.Now)
+		password := "fixture-only-password1234!!"
+		body, _ := json.Marshal(map[string]string{"activation_proof": proof, "password": password})
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/v1/activation/complete", bytes.NewReader(body)))
+		if response.Code != http.StatusServiceUnavailable {
+			t.Fatalf("provider failure status = %d, want %d", response.Code, http.StatusServiceUnavailable)
+		}
+		if !bytes.Contains(logOutput.Bytes(), []byte("activation_auth_provider_failure")) || !bytes.Contains(logOutput.Bytes(), []byte("provider_status=500")) || !bytes.Contains(logOutput.Bytes(), []byte("provider_code=unclassified")) {
+			t.Fatal("safe provider diagnostic fields were not logged")
+		}
+		for _, sensitive := range []string{password, proof, "athlete@example.test"} {
+			if bytes.Contains(logOutput.Bytes(), []byte(sensitive)) {
+				t.Fatal("activation diagnostic log leaked sensitive data")
+			}
 		}
 	})
 

@@ -231,6 +231,91 @@ func TestInvitationResendUsesFakeDeliveryAndRetryPolicy(t *testing.T) {
 	}
 }
 
+func TestCorrectPendingInvitationContactInvalidatesActivationArtifacts(t *testing.T) {
+	pool, teardown, orgID, profileOwner, _, _, ownerAuthID, _, _, trainingGroupID := setupInvitationIntegrationTest(t)
+	defer teardown()
+
+	ctx := context.Background()
+	authContext := auth.AuthenticatedContext{SubjectID: ownerAuthID, ProfileID: profileOwner, SessionID: uuid.New(), AAL: auth.AAL2}
+	middleware := auth.Middleware(&stubTokenVerifier{token: auth.VerifiedToken{}}, &stubSessionResolver{context: authContext})
+	handler := identity.NewInvitationHandlerWithDelivery(pool, slog.Default(), time.Now, &testEnrollmentGenerator{}, &recordingEnrollmentDelivery{})
+	createBody, _ := json.Marshal(map[string]string{
+		"full_name": "Synthetic Pending Athlete", "phone_e164": "+15555550123", "email": "old-contact@example.test",
+		"birth_date": "2010-01-15", "locality": "Synthetic City", "team_id": trainingGroupID.String(),
+		"football_position": "midfielder", "enrollment_delivery_channel": "manual",
+	})
+	create := httptest.NewRequest(http.MethodPost, "/v1/organizations/"+orgID.String()+"/athlete-invitations", bytes.NewReader(createBody))
+	create.SetPathValue("organization_id", orgID.String())
+	create.Header.Set("X-Organization-ID", orgID.String())
+	create.Header.Set("Authorization", "Bearer synthetic")
+	create.Header.Set("Idempotency-Key", uuid.NewString())
+	created := httptest.NewRecorder()
+	middleware(handler).ServeHTTP(created, create)
+	if created.Code != http.StatusCreated {
+		t.Fatalf("synthetic invitation create status = %d", created.Code)
+	}
+	var invitation struct {
+		InvitationID     uuid.UUID `json:"invitation_id"`
+		EnrollmentNumber string    `json:"enrollment_number"`
+	}
+	if err := json.Unmarshal(created.Body.Bytes(), &invitation); err != nil || invitation.InvitationID == uuid.Nil || invitation.EnrollmentNumber == "" {
+		t.Fatal("synthetic pending invitation fixture is incomplete")
+	}
+
+	adminPool, err := pgxpool.New(ctx, os.Getenv("SYSAP_TEST_DATABASE_URL"))
+	if err != nil {
+		t.Fatal("could not connect to isolated integration database")
+	}
+	defer adminPool.Close()
+	if _, err := adminPool.Exec(ctx, `insert into app.activation_challenges (athlete_profile_id, invitation_id, otp_hmac, expires_at) select profile_id,id,'fixture',now()+interval '10 minutes' from app.activation_invitations where id=$1`, invitation.InvitationID); err != nil {
+		t.Fatal("could not create synthetic activation challenge")
+	}
+	if _, err := adminPool.Exec(ctx, `insert into app.activation_proofs (invitation_id, athlete_profile_id, kind, proof_hmac, expires_at) select id,profile_id,'final','fixture',now()+interval '10 minutes' from app.activation_invitations where id=$1`, invitation.InvitationID); err != nil {
+		t.Fatal("could not create synthetic activation proof")
+	}
+
+	patchBody, _ := json.Marshal(map[string]string{"email": "new-contact@example.test", "phone_e164": "+15555550124"})
+	patch := httptest.NewRequest(http.MethodPatch, "/v1/athlete-invitations/"+invitation.InvitationID.String()+"/contact", bytes.NewReader(patchBody))
+	patch.SetPathValue("invitation_id", invitation.InvitationID.String())
+	patch.Header.Set("X-Organization-ID", orgID.String())
+	patch.Header.Set("Authorization", "Bearer synthetic")
+	updated := httptest.NewRecorder()
+	middleware(handler).ServeHTTP(updated, patch)
+	if updated.Code != http.StatusNoContent {
+		t.Fatalf("contact correction status = %d", updated.Code)
+	}
+
+	var email, phone, enrollment string
+	var challengeInvalidated, proofConsumed bool
+	if err := adminPool.QueryRow(ctx, `select ap.email,ap.phone_e164,ap.enrollment_number,exists(select 1 from app.activation_challenges c where c.invitation_id=i.id and c.invalidated_at is not null),exists(select 1 from app.activation_proofs p where p.invitation_id=i.id and p.consumed_at is not null) from app.activation_invitations i join app.athlete_profiles ap on ap.id=i.profile_id where i.id=$1`, invitation.InvitationID).Scan(&email, &phone, &enrollment, &challengeInvalidated, &proofConsumed); err != nil {
+		t.Fatal("could not verify corrected synthetic contact")
+	}
+	if email != "new-contact@example.test" || phone != "+15555550124" || enrollment != invitation.EnrollmentNumber || !challengeInvalidated || !proofConsumed {
+		t.Fatal("contact correction failed to preserve enrollment or invalidate previous activation artifacts")
+	}
+
+	unauthorizedContext := auth.AuthenticatedContext{SubjectID: ownerAuthID, ProfileID: profileOwner, SessionID: uuid.New(), AAL: auth.AAL1}
+	unauthorizedMiddleware := auth.Middleware(&stubTokenVerifier{token: auth.VerifiedToken{}}, &stubSessionResolver{context: unauthorizedContext})
+	unauthorizedRequest := httptest.NewRequest(http.MethodPatch, "/v1/athlete-invitations/"+invitation.InvitationID.String()+"/contact", bytes.NewReader(patchBody))
+	unauthorizedRequest.SetPathValue("invitation_id", invitation.InvitationID.String())
+	unauthorizedRequest.Header.Set("X-Organization-ID", orgID.String())
+	unauthorizedRequest.Header.Set("Authorization", "Bearer synthetic")
+	unauthorized := httptest.NewRecorder()
+	unauthorizedMiddleware(handler).ServeHTTP(unauthorized, unauthorizedRequest)
+	if unauthorized.Code != http.StatusForbidden {
+		t.Fatalf("AAL1 contact correction status = %d, want 403", unauthorized.Code)
+	}
+	otherTenantRequest := httptest.NewRequest(http.MethodPatch, "/v1/athlete-invitations/"+invitation.InvitationID.String()+"/contact", bytes.NewReader(patchBody))
+	otherTenantRequest.SetPathValue("invitation_id", invitation.InvitationID.String())
+	otherTenantRequest.Header.Set("X-Organization-ID", uuid.NewString())
+	otherTenantRequest.Header.Set("Authorization", "Bearer synthetic")
+	otherTenant := httptest.NewRecorder()
+	middleware(handler).ServeHTTP(otherTenant, otherTenantRequest)
+	if otherTenant.Code != http.StatusNotFound {
+		t.Fatalf("cross-organization contact correction status = %d, want 404", otherTenant.Code)
+	}
+}
+
 func (g *testEnrollmentGenerator) Generate() (string, error) {
 	g.counter++
 	return "2026" + "00000" + string(rune('0'+g.counter)), nil

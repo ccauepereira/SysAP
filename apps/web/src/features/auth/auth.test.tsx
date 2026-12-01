@@ -8,9 +8,11 @@ import IdentityVerificationPage from "@/app/(auth)/verificar-identidade/page";
 import LoginPage from "@/app/(auth)/login/page";
 import EntrarAdministradorPage from "@/app/(auth)/entrar/administrador/page";
 import EntrarAlunoPage from "@/app/(auth)/entrar/aluno/page";
+import EntrarResponsavelPage from "@/app/(auth)/entrar/responsavel/page";
 import { getSession } from "@/lib/auth/session";
 import { AuthShell } from "./auth-shell";
 import { LoginForm } from "./login-form";
+import { ActivationPasswordForm } from "./activation-forms";
 import { OTPField } from "./otp-field";
 import { PasswordField } from "./password-field";
 import {
@@ -68,10 +70,34 @@ describe("authentication routes", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Bem-vindo de volta." })).toBeVisible();
   });
 
-  it("redirects login to the dashboard for an authenticated session", async () => {
+  it("routes a guardian to the guardian activation and password recovery flows", async () => {
+    render(await EntrarResponsavelPage());
+    expect(screen.getByRole("link", { name: "Ativar conta de responsável" })).toHaveAttribute("href", "/responsavel/ativar");
+    expect(screen.getByRole("link", { name: /Esqueci minha senha/i })).toHaveAttribute("href", "/responsavel/recuperar-acesso");
+  });
+
+  it("sends an authenticated athlete directly to the athlete area", async () => {
     vi.mocked(getSession).mockResolvedValue({
       status: "authenticated",
       user: { id: "profile", name: "Example", role: "athlete", organizationId: "organization" },
+    });
+    await LoginPage();
+    expect(redirect).toHaveBeenCalledWith("/atleta");
+  });
+
+  it("sends an authenticated guardian directly to the family portal", async () => {
+    vi.mocked(getSession).mockResolvedValue({
+      status: "authenticated",
+      user: { id: "guardian-profile", name: "Guardian Example", role: "guardian", organizationId: "organization" },
+    });
+    await LoginPage();
+    expect(redirect).toHaveBeenCalledWith("/responsavel");
+  });
+
+  it("keeps an authenticated administrator on the administrative dashboard", async () => {
+    vi.mocked(getSession).mockResolvedValue({
+      status: "authenticated",
+      user: { id: "profile", name: "Example", role: "owner", organizationId: "organization" },
     });
     await LoginPage();
     expect(redirect).toHaveBeenCalledWith("/");
@@ -118,6 +144,18 @@ describe("authentication routes", () => {
 });
 
 describe("login form", () => {
+  it("routes the authenticated athlete response directly to the athlete area", async () => {
+    vi.spyOn(global, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify({ role: "athlete", aal: "aal1" }), { status: 200 }),
+    );
+    render(<LoginForm />);
+    fireEvent.input(screen.getByLabelText("Matrícula"), { target: { value: "1234567890" } });
+    fireEvent.change(screen.getByLabelText("Senha"), { target: { value: "fixture-password" } });
+    fireEvent.submit(screen.getByRole("button", { name: "Entrar" }).closest("form")!);
+
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/atleta"));
+  });
+
   it("filters enrollment input and focuses the first invalid field", () => {
     render(<LoginForm />);
     const enrollment = screen.getByLabelText("Matrícula");
@@ -184,6 +222,36 @@ describe("login form", () => {
     expect(screen.getByRole("button", { name: /Entrando/ })).toBeDisabled();
     resolveRequest?.(new Response("{}", { status: 401 }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Entrar" })).toBeEnabled());
+  });
+});
+
+describe("activation password form", () => {
+  it("explains a password-policy rejection without exposing upstream details", async () => {
+    vi.spyOn(global, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: "password_policy_mismatch" }), { status: 422 }),
+    );
+    render(<ActivationPasswordForm />);
+    fireEvent.change(screen.getByLabelText("Nova senha"), { target: { value: "NovaSenha1234!!" } });
+    fireEvent.change(screen.getByLabelText("Confirmar nova senha"), { target: { value: "NovaSenha1234!!" } });
+    fireEvent.submit(screen.getByRole("button", { name: "Ativar conta" }).closest("form")!);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "O serviço de identidade não aceitou esta senha.",
+    );
+  });
+
+  it("explains an identity conflict without suggesting another blind attempt", async () => {
+    vi.spyOn(global, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: "identity_conflict" }), { status: 409 }),
+    );
+    render(<ActivationPasswordForm />);
+    fireEvent.change(screen.getByLabelText("Nova senha"), { target: { value: "NovaSenha1234!!" } });
+    fireEvent.change(screen.getByLabelText("Confirmar nova senha"), { target: { value: "NovaSenha1234!!" } });
+    fireEvent.submit(screen.getByRole("button", { name: "Ativar conta" }).closest("form")!);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Não foi possível concluir a ativação com os dados informados.",
+    );
   });
 });
 

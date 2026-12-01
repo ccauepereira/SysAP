@@ -1,0 +1,136 @@
+.form {
+  color: var(--text-primary);
+}
+
+.form > p {
+  color: var(--text-secondary);
+  line-height: 1.55;
+}
+
+.field {
+  min-width: 0;
+}
+
+.field > label,
+.field > legend {
+  color: var(--text-primary);
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  text-transform: none;
+}
+
+.field > input,
+.field > select {
+  appearance: none;
+  background: var(--background);
+  border: 1px solid #68717b;
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font: inherit;
+  min-height: 48px;
+  min-width: 0;
+  padding: 0.75rem;
+  width: 100%;
+}
+
+.field > input::placeholder {
+  color: var(--text-secondary);
+  opacity: 1;
+}
+
+.field > input:focus-visible,
+.field > select:focus-visible {
+  border-color: var(--focus-ring);
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.deliveryOptions {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  min-width: 0;
+  padding: 0.75rem 1rem 0.5rem;
+}
+
+.deliveryOption {
+  align-items: center;
+  color: var(--text-primary);
+  display: flex;
+  gap: 0.65rem;
+  line-height: 1.5;
+  min-height: 44px;
+}
+
+.deliveryOption input {
+  accent-color: var(--brand-gold);
+  flex: 0 0 auto;
+  height: 18px;
+  width: 18px;
+}
+
+.deliveryUnavailable {
+  color: var(--text-secondary);
+  cursor: not-allowed;
+}
+
+.form .secondary {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--text-primary);
+}
+
+.invitationResult p {
+  color: #205d2a;
+}
+
+.activationCode {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.activationCode .codeButton {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--text-primary);
+}
+
+.codeError {
+  background: #401d1b;
+  border: 1px solid #a94a42;
+  border-radius: var(--radius-sm);
+  color: #ffd2cd;
+  line-height: 1.5;
+  padding: 0.75rem;
+}
+
+.codeResult {
+  background: var(--surface);
+  border: 1px solid var(--border-brand);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  padding: 0.75rem;
+}
+
+.codeResult p {
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.codeResult p:first-child,
+.codeResult p:nth-child(2) {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+.codeResult p:last-child {
+  color: var(--text-secondary);
+  font-size: 0.82rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .field > input,
+  .field > select {
+    scroll-behavior: auto;
+  }
+}

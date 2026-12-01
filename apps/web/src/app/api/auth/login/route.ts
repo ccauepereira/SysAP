@@ -9,9 +9,8 @@ export async function POST(request: NextRequest) {
 
   try {
     const body = await request.json();
-    const { enrollment_number, password } = body;
-
-    if (!enrollment_number || !password) {
+    const { enrollment_number, access_identifier, password } = body;
+    if ((typeof enrollment_number === "string") === (typeof access_identifier === "string") || typeof password !== "string" || !password) {
       return NextResponse.json({ error: "bad_request" }, { status: 400 });
     }
 
@@ -23,7 +22,7 @@ export async function POST(request: NextRequest) {
       headers: {
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ enrollment_number, password }),
+      body: JSON.stringify({ ...(typeof access_identifier === "string" ? { access_identifier } : { enrollment_number }), password }),
       cache: "no-store",
     });
 

@@ -12,6 +12,7 @@ describe("criação de turma", () => {
     vi.spyOn(global, "fetch").mockResolvedValueOnce(new Response(JSON.stringify({ id: "10000000-0000-4000-8000-000000000001", name: "Turma fictícia" }), { status: 201 }));
     render(<CreateTrainingGroupForm />);
     fireEvent.change(screen.getByLabelText("Nome da turma"), { target: { value: "Turma fictícia" } });
+    fireEvent.click(screen.getByLabelText("Terça-feira"));
     const form = screen.getByRole("button", { name: "Criar turma" }).closest("form");
     if (!form) throw new Error("Missing training group form");
     fireEvent.submit(form);
@@ -23,6 +24,7 @@ describe("criação de turma", () => {
     vi.spyOn(global, "fetch").mockResolvedValueOnce(new Response(null, { status: 409 }));
     render(<CreateTrainingGroupForm />);
     fireEvent.change(screen.getByLabelText("Nome da turma"), { target: { value: "Turma fictícia" } });
+    fireEvent.click(screen.getByLabelText("Terça-feira"));
     const form = screen.getByRole("button", { name: "Criar turma" }).closest("form");
     if (!form) throw new Error("Missing training group form");
     fireEvent.submit(form);

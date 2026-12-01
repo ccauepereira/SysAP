@@ -88,7 +88,8 @@ func (h *loginHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// The enrollment is part of the HMAC input only. It never reaches a log,
 	// audit metadata, or stored database column in clear text.
-	fingerprint := loginFingerprint(h.pepper, normalizedRemoteAddress(r)+"\x00"+request.EnrollmentNumber)
+	identifier := request.identifier()
+	fingerprint := loginFingerprint(h.pepper, normalizedRemoteAddress(r)+"\x00"+identifier)
 
 	var response loginSuccessResponse
 	denied := false
@@ -101,7 +102,7 @@ func (h *loginHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		identity, found, err := loadLoginIdentity(r.Context(), tx, request.EnrollmentNumber)
+		identity, found, err := loadLoginIdentity(r.Context(), tx, identifier)
 		if err != nil {
 			return err
 		}
@@ -162,7 +163,15 @@ func (h *loginHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 type loginRequest struct {
 	EnrollmentNumber string `json:"enrollment_number"`
+	AccessIdentifier string `json:"access_identifier"`
 	Password         string `json:"password"`
+}
+
+func (r loginRequest) identifier() string {
+	if r.AccessIdentifier != "" {
+		return r.AccessIdentifier
+	}
+	return r.EnrollmentNumber
 }
 
 func decodeLoginRequest(w http.ResponseWriter, r *http.Request) (loginRequest, bool) {
@@ -170,7 +179,9 @@ func decodeLoginRequest(w http.ResponseWriter, r *http.Request) (loginRequest, b
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, loginMaxBody))
 	decoder.DisallowUnknownFields()
 	var request loginRequest
-	if err := decoder.Decode(&request); err != nil || decoder.Decode(&struct{}{}) != io.EOF || !activationEnrollment.MatchString(request.EnrollmentNumber) || request.Password == "" || len(request.Password) > 1024 {
+	if err := decoder.Decode(&request); err != nil || decoder.Decode(&struct{}{}) != io.EOF ||
+		(request.EnrollmentNumber == "") == (request.AccessIdentifier == "") ||
+		!activationEnrollment.MatchString(request.identifier()) || request.Password == "" || len(request.Password) > 1024 {
 		return loginRequest{}, false
 	}
 	return request, true
@@ -187,7 +198,7 @@ type loginIdentity struct {
 }
 
 func (i loginIdentity) eligible() bool {
-	return i.ProfileID != uuid.Nil && i.AuthUserID != uuid.Nil && i.ProfileActive && i.OrganizationOK && i.MembershipOK && (i.Role == "athlete" || i.Role == "trainer" || i.Role == "owner")
+	return i.ProfileID != uuid.Nil && i.AuthUserID != uuid.Nil && i.ProfileActive && i.OrganizationOK && i.MembershipOK && (i.Role == "athlete" || i.Role == "trainer" || i.Role == "owner" || i.Role == "guardian")
 }
 
 func loadLoginIdentity(ctx context.Context, tx pgx.Tx, enrollment string) (loginIdentity, bool, error) {

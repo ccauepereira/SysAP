@@ -8,6 +8,7 @@ export const ACCESS_TOKEN_COOKIE = `${cookiePrefix}sysap-access`;
 export const REFRESH_TOKEN_COOKIE = `${cookiePrefix}sysap-refresh`;
 export const ACTIVATION_SMS_PROOF_COOKIE = `${cookiePrefix}sysap-activation-sms-proof`;
 export const ACTIVATION_FINAL_PROOF_COOKIE = `${cookiePrefix}sysap-activation-final-proof`;
+export const GUARDIAN_ACTIVATION_PROOF_COOKIE = `${cookiePrefix}sysap-guardian-activation-proof`;
 
 export async function setAuthCookies(accessToken: string, refreshToken: string) {
   const cookieStore = await cookies();
@@ -59,13 +60,13 @@ export async function getRefreshToken(): Promise<string | undefined> {
   return cookieStore.get(REFRESH_TOKEN_COOKIE)?.value;
 }
 
-export async function setActivationProofCookie(name: string, value: string) {
+export async function setActivationProofCookie(name: string, value: string, path = "/api/activation") {
   const cookieStore = await cookies();
   cookieStore.set(name, value, {
     httpOnly: true,
     secure: isSecure,
     sameSite: "lax",
-    path: "/api/activation",
+    path,
     maxAge: 600,
   });
 }
@@ -80,4 +81,10 @@ export async function clearActivationProofCookies() {
   for (const name of [ACTIVATION_SMS_PROOF_COOKIE, ACTIVATION_FINAL_PROOF_COOKIE]) {
     cookieStore.delete({ name, httpOnly: true, secure: isSecure, sameSite: "lax", path: "/api/activation" });
   }
+  await clearGuardianActivationProofCookie();
+}
+
+export async function clearGuardianActivationProofCookie() {
+  const cookieStore = await cookies();
+  cookieStore.delete({ name: GUARDIAN_ACTIVATION_PROOF_COOKIE, httpOnly: true, secure: isSecure, sameSite: "lax", path: "/api/guardian-activation" });
 }

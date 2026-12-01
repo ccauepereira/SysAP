@@ -13,7 +13,7 @@ type LoginErrors = {
   readonly form?: string;
 };
 
-export function LoginForm() {
+export function LoginForm({ accountType = "athlete" }: { accountType?: "athlete" | "guardian" }) {
   const router = useRouter();
   const enrollmentRef = useRef<HTMLInputElement>(null);
   const [errors, setErrors] = useState<LoginErrors>({});
@@ -24,7 +24,7 @@ export function LoginForm() {
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);
-    const enrollment = String(data.get("enrollment_number") ?? "");
+    const enrollment = String(data.get(accountType === "guardian" ? "access_identifier" : "enrollment_number") ?? "");
     const password = String(data.get("password") ?? "");
 
     if (!/^\d{10}$/.test(enrollment)) {
@@ -43,18 +43,29 @@ export function LoginForm() {
     setLoading(true);
     try {
       const response = await fetch("/api/auth/login", {
-        body: JSON.stringify({ enrollment_number: enrollment, password }),
+        body: JSON.stringify({ ...(accountType === "guardian" ? { access_identifier: enrollment } : { enrollment_number: enrollment }), password }),
         headers: { "Content-Type": "application/json" },
         method: "POST",
       });
 
       if (response.ok) {
         const result = (await response.json()) as { role?: string; aal?: string };
+        const destination = result.role === "athlete"
+          ? "/atleta"
+          : result.role === "guardian"
+            ? "/responsavel"
+          : result.role === "owner" || result.role === "trainer"
+            ? "/"
+            : null;
+        if (destination === null) {
+          setErrors({ form: "Não foi possível confirmar o perfil de acesso. Tente novamente." });
+          return;
+        }
         form.reset();
         if (result.role === "owner" && result.aal === "aal1") {
           router.replace("/verificar-identidade");
         } else {
-          router.replace(result.role === "athlete" ? "/atleta" : "/");
+          router.replace(destination);
         }
         router.refresh();
         return;
@@ -82,7 +93,7 @@ export function LoginForm() {
   return (
     <form className={styles.form} noValidate onSubmit={submit}>
       <div className={styles.field}>
-        <label className={styles.label} htmlFor="enrollment-number">Matrícula</label>
+        <label className={styles.label} htmlFor="enrollment-number">{accountType === "guardian" ? "Identificador do responsável" : "Matrícula"}</label>
         <div className={styles.control}>
           <KeyRound aria-hidden="true" size={19} />
           <input
@@ -92,7 +103,7 @@ export function LoginForm() {
             id="enrollment-number"
             inputMode="numeric"
             maxLength={10}
-            name="enrollment_number"
+            name={accountType === "guardian" ? "access_identifier" : "enrollment_number"}
             onInput={(event) => {
               event.currentTarget.value = event.currentTarget.value.replace(/\D/g, "").slice(0, 10);
             }}
@@ -133,14 +144,15 @@ export function LoginForm() {
       </button>
 
       <nav aria-label="Outras formas de acesso" className={styles.links}>
-        <Link className={styles.textLink} href="/ativar">
+        {accountType === "athlete" ? <Link className={styles.textLink} href="/entrar/responsavel">Acesso do responsável</Link> : null}
+        <Link className={styles.textLink} href={accountType === "guardian" ? "/responsavel/ativar" : "/ativar"}>
           <UserRoundPlus aria-hidden="true" size={17} />
-          Criar conta — tenho uma matrícula (ativar minha conta)
+          {accountType === "guardian" ? "Ativar conta de responsável" : "Criar conta — tenho uma matrícula (ativar minha conta)"}
         </Link>
-        <Link className={styles.textLink} href="/recuperar-acesso">
+        {accountType === "guardian" ? <Link className={styles.textLink} href="/responsavel/recuperar-acesso">Esqueci minha senha</Link> : <Link className={styles.textLink} href="/recuperar-acesso">
           <KeyRound aria-hidden="true" size={17} />
           Esqueci minha senha
-        </Link>
+        </Link>}
       </nav>
     </form>
   );

@@ -1,0 +1,14 @@
+.band {
+  border: 1px solid currentColor;
+  border-radius: 0.35rem;
+  color: #111318;
+  display: inline-block;
+  font-weight: 700;
+  padding: 0.2rem 0.5rem;
+}
+
+.red { background-color: #f5c0c0; }
+.yellow { background-color: #f9e8a0; }
+.dark_green { background-color: #31774d; color: #fff; }
+.light_green { background-color: #bce9c8; }
+.special { background-color: #eac855; }
