@@ -3,9 +3,8 @@ info:
   title: API SysAP
   version: 0.2.0
   description: >-
-    Contrato HTTP do SysAP. Saude e prontidao estao implementadas; a superficie
-    versionada de identidade descreve o contrato planejado para a Fase 2 e nao
-    representa funcionalidade disponivel nesta subfase documental.
+    Contrato HTTP do SysAP. Endpoints com x-sysap-implementation-status
+    implementado possuem handler correspondente na API.
 servers:
   - url: http://127.0.0.1:8080
     description: API local em loopback
@@ -20,6 +19,8 @@ tags:
     description: Autenticacao, sessao, MFA e recuperacao sem cadastro publico.
   - name: Identidade
     description: Identidade atual e administracao protegida de acesso.
+  - name: Operação
+    description: Gestão de turmas, agenda e avisos internos de treinos.
 paths:
   /healthz:
     get:
@@ -259,6 +260,45 @@ paths:
           $ref: "#/components/responses/ResourceConflict"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
+  /v1/organizations/{organization_id}/guardians/{guardian_profile_id}/manual-recovery:
+    post:
+      operationId: issueGuardianManualPasswordRecovery
+      tags: [Identidade]
+      summary: Emitir código de recuperação presencial do responsável
+      description: >-
+        Requer owner ativo com AAL2. A administração confirma a identidade fora
+        do sistema e entrega o código ao responsável em particular; não consulta
+        nem define a nova senha. A reemissão invalida códigos e provas anteriores.
+      x-sysap-implementation-status: implemented
+      parameters:
+        - name: organization_id
+          in: path
+          required: true
+          schema: { $ref: "#/components/schemas/UUID" }
+        - name: guardian_profile_id
+          in: path
+          required: true
+          schema: { $ref: "#/components/schemas/UUID" }
+        - $ref: "#/components/parameters/OrganizationContext"
+      responses:
+        "201":
+          description: Código temporário exibido uma vez na resposta protegida.
+          headers:
+            Cache-Control: { $ref: "#/components/headers/NoStore" }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enrollment_number, code, expires_at]
+                properties:
+                  enrollment_number: { $ref: "#/components/schemas/EnrollmentNumber" }
+                  code: { $ref: "#/components/schemas/OTPInput" }
+                  expires_at: { type: string, format: date-time }
+        "401": { $ref: "#/components/responses/AuthenticationRequired" }
+        "403": { $ref: "#/components/responses/AccessDenied" }
+        "404": { $ref: "#/components/responses/ResourceNotFound" }
+        "409": { $ref: "#/components/responses/ResourceConflict" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
   /v1/activation/start:
     post:
       operationId: startActivation
@@ -459,9 +499,9 @@ paths:
       operationId: login
       tags:
         - Autenticacao
-      summary: Autenticar por matrícula e senha
+      summary: Autenticar atleta por matrícula ou responsável por identificador próprio
       description: >-
-        Autentica athlete, trainer ou owner com matrícula e senha. A API é a
+        Autentica athlete, trainer ou owner com matrícula e responsável com identificador próprio e senha. A API é a
         única intermediária com o Supabase Auth; antes de emitir tokens ela
         confirma perfil, organização e membership no estado autoritativo local.
         Matrícula inexistente, senha inválida, suspensão, ativação pendente e
@@ -490,6 +530,166 @@ paths:
           $ref: "#/components/responses/InvalidCredentials"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
+  /v1/organizations/{organization_id}/guardians:
+    get:
+      operationId: listActiveGuardians
+      tags: [Identidade]
+      summary: Listar responsáveis da organização para vínculo ou ativação pendente
+      description: Requer owner ativo e AAL2. Retorna contas ativas e convites pendentes para vínculo explícito ou reemissão; não associa automaticamente.
+      x-sysap-implementation-status: implemented
+      parameters:
+        - name: organization_id
+          in: path
+          required: true
+          schema: { $ref: "#/components/schemas/UUID" }
+        - $ref: "#/components/parameters/OrganizationContext"
+      responses:
+        "200":
+          description: Contas ativas e convites pendentes de responsáveis desta organização.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [profile_id, name, status]
+                      properties:
+                        profile_id: { $ref: "#/components/schemas/UUID" }
+                        name: { type: string }
+                        status:
+                          type: string
+                          enum: [active, pending_activation]
+                        invitation_id:
+                          $ref: "#/components/schemas/UUID"
+                        access_identifier:
+                          $ref: "#/components/schemas/EnrollmentNumber"
+        "403": { $ref: "#/components/responses/AccessDenied" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /v1/organizations/{organization_id}/guardian-invitations/{invitation_id}/manual-activation:
+    post:
+      operationId: issueGuardianManualActivation
+      tags: [Identidade]
+      summary: Emitir identificador e código presencial de ativação do responsável
+      description: Requer owner ativo com AAL2. O código é de uso único, expira em dez minutos e reemissão invalida o anterior.
+      x-sysap-implementation-status: implemented
+      parameters:
+        - name: organization_id
+          in: path
+          required: true
+          schema: { $ref: "#/components/schemas/UUID" }
+        - name: invitation_id
+          in: path
+          required: true
+          schema: { $ref: "#/components/schemas/UUID" }
+        - $ref: "#/components/parameters/OrganizationContext"
+      responses:
+        "201":
+          description: Dados temporários exibidos uma vez ao owner autorizado.
+          headers:
+            Cache-Control: { $ref: "#/components/headers/NoStore" }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [access_identifier, code, expires_at]
+                properties:
+                  access_identifier: { $ref: "#/components/schemas/EnrollmentNumber" }
+                  code: { $ref: "#/components/schemas/OTPInput" }
+                  expires_at: { type: string, format: date-time }
+        "403": { $ref: "#/components/responses/AccessDenied" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /v1/guardian-activation/verify:
+    post:
+      operationId: verifyGuardianActivation
+      tags: [Identidade]
+      summary: Confirmar código presencial do responsável
+      description: Verifica o identificador e o código temporário de uso único, com validade de dez minutos e limite de tentativas.
+      security: []
+      x-sysap-implementation-status: implemented
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [access_identifier, code]
+              properties:
+                access_identifier: { $ref: "#/components/schemas/EnrollmentNumber" }
+                code: { $ref: "#/components/schemas/OTPInput" }
+      responses:
+        "200":
+          description: Prova curta e opaca, encaminhada ao BFF sem armazenamento no navegador.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ActivationProofResponse" }
+        "401": { $ref: "#/components/responses/InvalidCredentials" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /v1/guardian-activation/complete:
+    post:
+      operationId: completeGuardianActivation
+      tags: [Identidade]
+      summary: Criar conta própria do responsável e ativar o acesso
+      description: Consome uma prova emitida pela verificação, cria uma identidade Auth com o e-mail único e ativa somente a membership de responsável.
+      security: []
+      x-sysap-implementation-status: implemented
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [activation_proof, password]
+              properties:
+                activation_proof: { type: string, minLength: 48, maxLength: 48, writeOnly: true }
+                password: { $ref: "#/components/schemas/PasswordInput" }
+      responses:
+        "204": { description: Conta e membership ativados; senha não é retornada. }
+        "401": { $ref: "#/components/responses/InvalidCredentials" }
+        "409": { $ref: "#/components/responses/ResourceConflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /v1/me/guardian/athletes:
+    get:
+      operationId: listMyLinkedAthletes
+      tags: [Identidade]
+      summary: Consultar atletas explicitamente vinculados ao responsável autenticado
+      description: O filtro usa a identidade autenticada e os vínculos ativos na organização. IDs do cliente não concedem acesso.
+      x-sysap-implementation-status: implemented
+      parameters:
+        - $ref: "#/components/parameters/OrganizationContext"
+      responses:
+        "200":
+          description: Atletas e turmas autorizados para esta conta.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [athlete_id, name, enrollment_number, relationship, has_financial_access, training_groups]
+                      properties:
+                        athlete_id: { $ref: "#/components/schemas/UUID" }
+                        name: { type: string }
+                        enrollment_number: { $ref: "#/components/schemas/EnrollmentNumber" }
+                        relationship: { type: string }
+                        has_financial_access: { type: boolean }
+                        training_groups:
+                          type: array
+                          items: { $ref: "#/components/schemas/AthleteTrainingGroup" }
+        "401": { $ref: "#/components/responses/AuthenticationRequired" }
+        "403": { $ref: "#/components/responses/AccessDenied" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
   /v1/auth/mfa:
     get:
       operationId: getMFAStatus
@@ -636,6 +836,53 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
+  /v1/athlete-invitations/{invitation_id}/contact:
+    parameters:
+      - $ref: "#/components/parameters/InvitationID"
+      - $ref: "#/components/parameters/OrganizationContext"
+    patch:
+      operationId: correctPendingAthleteInvitationContact
+      tags:
+        - Convites de atleta
+      summary: Corrigir contato de convite pendente
+      description: >-
+        Disponível somente para owner autenticado com AAL2 na organização do
+        convite. Atualiza e-mail e telefone do cadastro ainda pendente e
+        invalida desafios e provas de ativação emitidos anteriormente. Não
+        cria, exclui nem associa identidades do Supabase Auth.
+      x-sysap-implementation-status: implemented
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email, phone_e164]
+              properties:
+                email:
+                  type: string
+                  format: email
+                phone_e164:
+                  type: string
+                  pattern: '^\\+[1-9][0-9]{7,14}$'
+      responses:
+        "204":
+          $ref: "#/components/responses/CommandCompleted"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/AuthenticationRequired"
+        "403":
+          $ref: "#/components/responses/AccessDenied"
+        "404":
+          $ref: "#/components/responses/ResourceNotFound"
+        "409":
+          $ref: "#/components/responses/ResourceConflict"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /v1/athlete-invitations/{invitation_id}:
     parameters:
       - $ref: "#/components/parameters/InvitationID"
@@ -927,6 +1174,816 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/IdentityVerificationUnavailable"
+  /v1/me/athlete:
+    get:
+      operationId: getAthleteSelf
+      tags: [Identidade]
+      summary: Consultar o cadastro do atleta autenticado
+      description: O perfil e os vínculos são derivados da sessão validada; nenhum ID recebido do cliente seleciona outro atleta.
+      x-sysap-implementation-status: implemented
+      parameters:
+        - $ref: "#/components/parameters/OrganizationContext"
+      responses:
+        "200":
+          description: Cadastro e turmas ativas do próprio atleta.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [name, enrollment_number, groups, training_groups, birthday_today]
+                properties:
+                  name: { type: string }
+                  enrollment_number: { $ref: "#/components/schemas/EnrollmentNumber" }
+                  birthday_today: { type: boolean, description: Indica aniversário do próprio atleta na data civil de America/Fortaleza. }
+                  groups: { type: array, items: { type: string } }
+                  training_groups:
+                    type: array
+                    items: { $ref: "#/components/schemas/AthleteTrainingGroup" }
+        "401": { $ref: "#/components/responses/AuthenticationRequired" }
+        "403": { $ref: "#/components/responses/AccessDenied" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /v1/organizations/{organization_id}/birthdays:
+    get:
+      operationId: listAthleteBirthdays
+      tags: [Identidade]
+      summary: Consultar aniversariantes de hoje e dos próximos 30 dias
+      description: Restrito a owner com AAL2 e organização ativa. A data civil é de America/Fortaleza; 29 de fevereiro não possui data substituta em anos não bissextos, decisão de produto pendente. Não retorna ano de nascimento.
+      x-sysap-implementation-status: implemented
+      parameters:
+        - { name: organization_id, in: path, required: true, schema: { $ref: "#/components/schemas/UUID" } }
+        - $ref: "#/components/parameters/OrganizationContext"
+      responses:
+        "200":
+          description: Aniversários no período inclusivo de hoje até 30 dias.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [athlete_id, name, date]
+                      properties:
+                        athlete_id: { type: string, format: uuid }
+                        name: { type: string }
+                        date: { type: string, format: date, description: "Data da ocorrência, sem revelar o ano de nascimento." }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/AuthenticationRequired" }
+        "403": { $ref: "#/components/responses/AccessDenied" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /v1/organizations/{organization_id}/attendance/open:
+    parameters:
+      - { name: organization_id, in: path, required: true, schema: { $ref: "#/components/schemas/UUID" } }
+      - $ref: "#/components/parameters/OrganizationContext"
+    post:
+      operationId: openAttendance
+      tags: [Operação]
+      summary: Abrir chamada de uma ocorrência
+      description: >-
+        Exige owner ativo com AAL2. Abre ou reutiliza a ocorrência e retorna a
+        relação elegível sem registrar presenças. A ocorrência e seu início
+        original devem poder ser comprovados.
+      x-sysap-implementation-status: implemented
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AttendanceOpenInput" }
+      responses:
+        "200":
+          description: Ocorrência aberta ou reutilizada e relação de atletas.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AttendanceOpenResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/AuthenticationRequired" }
+        "403": { $ref: "#/components/responses/AccessDenied" }
+        "404": { $ref: "#/components/responses/ResourceNotFound" }
+        "409": { $ref: "#/components/responses/AttendanceConflict" }
+        "500": { $ref: "#/components/responses/AcademyInternalError" }
+  /v1/organizations/{organization_id}/attendance:
+    parameters:
+      - { name: organization_id, in: path, required: true, schema: { $ref: "#/components/schemas/UUID" } }
+      - $ref: "#/components/parameters/OrganizationContext"
+    get:
+      operationId: listAttendance
+      tags: [Operação]
+      summary: Consultar frequências ou chamada
+      description: >-
+        Exige owner ativo com AAL2. Sem occurrence_id retorna decisões registradas;
+        com occurrence_id retorna a relação da chamada, incluindo atletas sem decisão.
+      x-sysap-implementation-status: implemented
+      parameters:
+        - { name: occurrence_id, in: query, required: false, schema: { $ref: "#/components/schemas/UUID" }, description: Identificador persistido da chamada aberta. }
+      responses:
+        "200":
+          description: Array de decisões ou, quando occurrence_id é informado, de atletas da chamada.
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - { type: array, items: { $ref: "#/components/schemas/AttendanceResult" } }
+                  - { type: array, items: { $ref: "#/components/schemas/AttendanceRosterEntry" } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/AuthenticationRequired" }
+        "403": { $ref: "#/components/responses/AccessDenied" }
+        "404": { $ref: "#/components/responses/ResourceNotFound" }
+        "409": { $ref: "#/components/responses/AttendanceConflict" }
+        "500": { $ref: "#/components/responses/AcademyInternalError" }
+    post:
+      operationId: recordAttendance
+      tags: [Operação]
+      summary: Registrar ou corrigir uma decisão de frequência
+      description: >-
+        Exige owner ativo com AAL2. expected_version zero cria uma decisão;
+        versão positiva deve corresponder à versão vigente. A ocorrência e o
+        vínculo do atleta no início original precisam ser comprovados.
+      x-sysap-implementation-status: implemented
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AttendanceDecisionInput" }
+      responses:
+        "200":
+          description: Decisão registrada com sua nova versão.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AttendanceResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/AuthenticationRequired" }
+        "403": { $ref: "#/components/responses/AccessDenied" }
+        "404": { $ref: "#/components/responses/ResourceNotFound" }
+        "409": { $ref: "#/components/responses/AttendanceConflict" }
+        "500": { $ref: "#/components/responses/AcademyInternalError" }
+  /v1/me/athlete/attendance:
+    get:
+      operationId: listOwnAttendance
+      tags: [Operação]
+      summary: Consultar a própria frequência
+      description: Exige atleta ativo e retorna somente decisões registradas para o perfil da sessão na organização informada.
+      x-sysap-implementation-status: implemented
+      parameters:
+        - $ref: "#/components/parameters/OrganizationContext"
+      responses:
+        "200":
+          description: Decisões de frequência do próprio atleta, em ordem decrescente de início original.
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/AttendanceResult" } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/AuthenticationRequired" }
+        "403": { $ref: "#/components/responses/AccessDenied" }
+        "500": { $ref: "#/components/responses/AcademyInternalError" }
+  /v1/organizations/{organization_id}/evaluations:
+    parameters:
+      - { name: organization_id, in: path, required: true, schema: { $ref: "#/components/schemas/UUID" } }
+      - $ref: "#/components/parameters/OrganizationContext"
+    post:
+      operationId: createEvaluation
+      tags: [Operação]
+      summary: Criar avaliação de atleta
+      description: >-
+        Exige owner ativo com AAL2. A ocorrência e o vínculo do atleta no início
+        original do treino devem ser comprováveis; não permite avaliação duplicada.
+      x-sysap-implementation-status: implemented
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EvaluationCreateInput" }
+      responses:
+        "201":
+          description: Avaliação criada na versão 1.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Evaluation" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/AuthenticationRequired" }
+        "403": { $ref: "#/components/responses/AccessDenied" }
+        "404": { $ref: "#/components/responses/EvaluationNotFound" }
+        "409": { $ref: "#/components/responses/EvaluationConflict" }
+        "422": { $ref: "#/components/responses/EvaluationUnproven" }
+        "500": { $ref: "#/components/responses/AcademyInternalError" }
+  /v1/organizations/{organization_id}/evaluations/{evaluation_id}:
+    parameters:
+      - { name: organization_id, in: path, required: true, schema: { $ref: "#/components/schemas/UUID" } }
+      - { name: evaluation_id, in: path, required: true, schema: { $ref: "#/components/schemas/UUID" } }
+      - $ref: "#/components/parameters/OrganizationContext"
+    get:
+      operationId: getOrganizationEvaluation
+      tags: [Operação]
+      summary: Consultar avaliação administrativa
+      description: Retorna a versão atual da avaliação para owner ativo com AAL2 na organização.
+      x-sysap-implementation-status: implemented
+      responses:
+        "200":
+          description: Versão atual da avaliação.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Evaluation" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/AuthenticationRequired" }
+        "403": { $ref: "#/components/responses/AccessDenied" }
+        "404": { $ref: "#/components/responses/EvaluationNotFound" }
+        "500": { $ref: "#/components/responses/AcademyInternalError" }
+    put:
+      operationId: reviseEvaluation
+      tags: [Operação]
+      summary: Revisar avaliação administrativa
+      description: Exige owner ativo com AAL2 e a versão atual; preserva as revisões anteriores.
+      x-sysap-implementation-status: implemented
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EvaluationRevisionInput" }
+      responses:
+        "200":
+          description: Avaliação com a nova versão.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Evaluation" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/AuthenticationRequired" }
+        "403": { $ref: "#/components/responses/AccessDenied" }
+        "404": { $ref: "#/components/responses/EvaluationNotFound" }
+        "409": { $ref: "#/components/responses/EvaluationConflict" }
+        "500": { $ref: "#/components/responses/AcademyInternalError" }
+  /v1/me/athlete/evaluations:
+    get:
+      operationId: listOwnEvaluations
+      tags: [Operação]
+      summary: Listar as próprias avaliações
+      description: >-
+        Retorna resumos das avaliações do atleta autenticado na organização,
+        ordenados por data e início original do treino decrescentes e, em caso
+        de empate, identificador decrescente. A página contém até 20 itens;
+        has_more indica se existe outra página. Apenas offset é aceito como
+        parâmetro de consulta, uma única vez, em representação decimal canônica.
+      x-sysap-implementation-status: implemented
+      parameters:
+        - $ref: "#/components/parameters/OrganizationContext"
+        - name: offset
+          in: query
+          required: false
+          description: Posição inicial de zero a 1000000, sem sinal ou zeros à esquerda; o padrão é zero.
+          schema: { type: integer, minimum: 0, maximum: 1000000, default: 0 }
+      responses:
+        "200":
+          description: Página de resumos das avaliações do próprio atleta.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EvaluationSummaryList" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/AuthenticationRequired" }
+        "403": { $ref: "#/components/responses/AccessDenied" }
+        "500": { $ref: "#/components/responses/AcademyInternalError" }
+  /v1/me/athlete/evaluations/{evaluation_id}:
+    parameters:
+      - { name: evaluation_id, in: path, required: true, schema: { $ref: "#/components/schemas/UUID" } }
+      - $ref: "#/components/parameters/OrganizationContext"
+    get:
+      operationId: getOwnEvaluation
+      tags: [Operação]
+      summary: Consultar a própria avaliação
+      description: O atleta ativo consulta somente sua avaliação na organização; avaliação de outro atleta não é encontrada.
+      x-sysap-implementation-status: implemented
+      responses:
+        "200":
+          description: Versão atual da própria avaliação.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Evaluation" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/AuthenticationRequired" }
+        "403": { $ref: "#/components/responses/AccessDenied" }
+        "404": { $ref: "#/components/responses/EvaluationNotFound" }
+        "500": { $ref: "#/components/responses/AcademyInternalError" }
+  /v1/me/athlete/training-sessions:
+    get:
+      operationId: getAthleteTrainingSessions
+      tags: [Identidade]
+      summary: Consultar agenda das turmas ativas do atleta autenticado
+      description: Deriva a lista de turmas da sessão autenticada; IDs do navegador não selecionam contas ou turmas alheias.
+      x-sysap-implementation-status: implemented
+      parameters:
+        - $ref: "#/components/parameters/OrganizationContext"
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+      responses:
+        "200":
+          description: Sessões em até 93 datas inclusivas (diferença máxima de 92 dias).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TrainingSessionList" }
+        "401": { $ref: "#/components/responses/AuthenticationRequired" }
+        "403": { $ref: "#/components/responses/AccessDenied" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /v1/organizations/{organization_id}/athletes/{athlete_id}/finance/settings:
+    put:
+      operationId: configureAthleteFinance
+      tags: [Operação]
+      summary: Configurar mensalidade do atleta
+      description: Owner com AAL2; vencimentos de 29 a 31 dependem de decisão de produto.
+      x-sysap-implementation-status: implemented
+      parameters:
+        - { name: organization_id, in: path, required: true, schema: { $ref: "#/components/schemas/UUID" } }
+        - { name: athlete_id, in: path, required: true, schema: { $ref: "#/components/schemas/UUID" } }
+        - $ref: "#/components/parameters/OrganizationContext"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/FinanceSettingsInput" }
+      responses:
+        "204": { $ref: "#/components/responses/CommandCompleted" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/AuthenticationRequired" }
+        "403": { $ref: "#/components/responses/AccessDenied" }
+        "404": { $ref: "#/components/responses/ResourceNotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "500": { $ref: "#/components/responses/ServiceUnavailable" }
+  /v1/organizations/{organization_id}/athletes/{athlete_id}/finance/charges:
+    parameters:
+      - { name: organization_id, in: path, required: true, schema: { $ref: "#/components/schemas/UUID" } }
+      - { name: athlete_id, in: path, required: true, schema: { $ref: "#/components/schemas/UUID" } }
+      - $ref: "#/components/parameters/OrganizationContext"
+    get:
+      operationId: listAthleteCharges
+      tags: [Operação]
+      summary: Consultar histórico financeiro de um atleta
+      description: Restrito a owner com AAL2.
+      x-sysap-implementation-status: implemented
+      responses:
+        "200":
+          description: Cobranças persistidas do atleta.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FinanceChargeList" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/AuthenticationRequired" }
+        "403": { $ref: "#/components/responses/AccessDenied" }
+        "404": { $ref: "#/components/responses/ResourceNotFound" }
+        "500": { $ref: "#/components/responses/ServiceUnavailable" }
+    post:
+      operationId: createAthleteCharge
+      tags: [Operação]
+      summary: Gerar cobrança de uma competência
+      description: >-
+        Restrito a owner com AAL2. Somente a competência corrente em
+        America/Fortaleza pode ser gerada; competências futuras e retroativas
+        aguardam políticas de produto.
+      x-sysap-implementation-status: implemented
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [competence]
+              properties:
+                competence: { type: string, pattern: '^\d{4}-\d{2}$' }
+      responses:
+        "201":
+          description: Cobrança criada.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FinanceCharge" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/AuthenticationRequired" }
+        "403": { $ref: "#/components/responses/AccessDenied" }
+        "404": { $ref: "#/components/responses/ResourceNotFound" }
+        "409": { $ref: "#/components/responses/ResourceConflict" }
+        "422": { $ref: "#/components/responses/FinanceChargeValidation" }
+        "500": { $ref: "#/components/responses/ServiceUnavailable" }
+  /v1/organizations/{organization_id}/finance/charges/{charge_id}/payment:
+    post:
+      operationId: recordManualPayment
+      tags: [Operação]
+      summary: Registrar pagamento manual integral
+      description: >-
+        Owner com AAL2 confirma recebimento integral. A data do pagamento não
+        pode ser futura em relação à data civil de America/Fortaleza; não há
+        integração bancária ou Pix automático.
+      x-sysap-implementation-status: implemented
+      parameters:
+        - { name: organization_id, in: path, required: true, schema: { $ref: "#/components/schemas/UUID" } }
+        - { name: charge_id, in: path, required: true, schema: { $ref: "#/components/schemas/UUID" } }
+        - $ref: "#/components/parameters/OrganizationContext"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/FinancePaymentInput" }
+      responses:
+        "204": { $ref: "#/components/responses/CommandCompleted" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/AuthenticationRequired" }
+        "403": { $ref: "#/components/responses/AccessDenied" }
+        "404": { $ref: "#/components/responses/ResourceNotFound" }
+        "409": { $ref: "#/components/responses/ResourceConflict" }
+        "422": { $ref: "#/components/responses/FinancePaymentValidation" }
+        "500": { $ref: "#/components/responses/ServiceUnavailable" }
+  /v1/me/athlete/finance/charges:
+    get:
+      operationId: listMyCharges
+      tags: [Operação]
+      summary: Consultar as próprias mensalidades
+      description: O atleta é identificado pela sessão; pagamento é registrado pela administração.
+      x-sysap-implementation-status: implemented
+      parameters:
+        - $ref: "#/components/parameters/OrganizationContext"
+      responses:
+        "200":
+          description: Cobranças autorizadas para o atleta.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FinanceChargeList" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/AuthenticationRequired" }
+        "403": { $ref: "#/components/responses/AccessDenied" }
+        "404": { $ref: "#/components/responses/ResourceNotFound" }
+        "500": { $ref: "#/components/responses/ServiceUnavailable" }
+  /v1/organizations/{organization_id}/general-notices:
+    parameters:
+      - { name: organization_id, in: path, required: true, schema: { $ref: "#/components/schemas/UUID" } }
+      - $ref: "#/components/parameters/OrganizationContext"
+    get:
+      operationId: listGeneralNotices
+      tags: [Operação]
+      summary: Consultar comunicados internos da organização
+      description: Restrito a owner com AAL2. Inclui rascunhos, publicados e arquivados.
+      x-sysap-implementation-status: implemented
+      responses:
+        "200":
+          description: Comunicados da organização.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GeneralNoticeList" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/AuthenticationRequired" }
+        "403": { $ref: "#/components/responses/AccessDenied" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+    post:
+      operationId: createGeneralNotice
+      tags: [Operação]
+      summary: Criar rascunho de comunicado interno
+      description: Restrito a owner com AAL2. Nenhuma mensagem externa é enviada.
+      x-sysap-implementation-status: implemented
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GeneralNoticeInput" }
+      responses:
+        "201":
+          description: Rascunho gravado.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GeneralNotice" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/AuthenticationRequired" }
+        "403": { $ref: "#/components/responses/AccessDenied" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /v1/organizations/{organization_id}/general-notices/{notice_id}:
+    put:
+      operationId: updateGeneralNotice
+      tags: [Operação]
+      summary: Editar, publicar ou arquivar comunicado interno
+      description: Restrito a owner com AAL2. Comunicado arquivado não pode ser alterado.
+      x-sysap-implementation-status: implemented
+      parameters:
+        - { name: organization_id, in: path, required: true, schema: { $ref: "#/components/schemas/UUID" } }
+        - { name: notice_id, in: path, required: true, schema: { $ref: "#/components/schemas/UUID" } }
+        - $ref: "#/components/parameters/OrganizationContext"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GeneralNoticeInput" }
+      responses:
+        "200":
+          description: Comunicado atualizado.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GeneralNotice" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/AuthenticationRequired" }
+        "403": { $ref: "#/components/responses/AccessDenied" }
+        "404": { $ref: "#/components/responses/ResourceNotFound" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /v1/me/athlete/general-notices:
+    get:
+      operationId: listMyGeneralNotices
+      tags: [Operação]
+      summary: Consultar comunicados internos autorizados ao atleta
+      description: Exibe apenas comunicados publicados para a organização ou turma ativa do atleta autenticado.
+      x-sysap-implementation-status: implemented
+      parameters:
+        - $ref: "#/components/parameters/OrganizationContext"
+      responses:
+        "200":
+          description: Comunicados autorizados.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GeneralNoticeList" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/AuthenticationRequired" }
+        "403": { $ref: "#/components/responses/AccessDenied" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /v1/me/athlete/training-notices:
+    get:
+      operationId: getAthleteTrainingNotices
+      tags: [Identidade]
+      summary: Consultar avisos de alterações de treino do atleta autenticado
+      description: Retorna avisos internos destinados ao próprio atleta. Não envia notificações externas nem aceita identificador de destinatário.
+      x-sysap-implementation-status: implemented
+      parameters:
+        - $ref: "#/components/parameters/OrganizationContext"
+      responses:
+        "200":
+          description: Avisos internos recentes da própria sessão.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AthleteTrainingNoticeList" }
+        "401": { $ref: "#/components/responses/AuthenticationRequired" }
+        "403": { $ref: "#/components/responses/AccessDenied" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /v1/organizations/{organization_id}/training-groups:
+    parameters:
+      - { name: organization_id, in: path, required: true, schema: { $ref: "#/components/schemas/UUID" } }
+      - $ref: "#/components/parameters/OrganizationContext"
+    get:
+      operationId: listTrainingGroups
+      tags: [Identidade]
+      summary: Listar turmas ativas da organização
+      description: Consulta limitada à organização autorizada; exige Owner ativo.
+      x-sysap-implementation-status: implemented
+      parameters:
+        - { name: include_archived, in: query, required: false, schema: { type: boolean }, description: Inclui turmas arquivadas na consulta administrativa. }
+      responses:
+        "200":
+          description: Turmas com rotina semanal cadastrada; turmas antigas podem ter rotina vazia.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties: { items: { type: array, items: { $ref: "#/components/schemas/TrainingGroup" } } }
+        "401": { $ref: "#/components/responses/AuthenticationRequired" }
+        "403": { $ref: "#/components/responses/AccessDenied" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+    post:
+      operationId: createTrainingGroup
+      tags: [Identidade]
+      summary: Criar turma com rotina semanal
+      description: Exige Owner ativo e AAL2. Uma regra por dia da semana; datas futuras são derivadas da rotina vigente.
+      x-sysap-implementation-status: implemented
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TrainingGroupCreate" }
+      responses:
+        "201":
+          description: Turma criada.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TrainingGroup" }
+        "401": { $ref: "#/components/responses/AuthenticationRequired" }
+        "403": { $ref: "#/components/responses/MFARequired" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /v1/organizations/{organization_id}/training-groups/{training_group_id}:
+    parameters:
+      - { name: organization_id, in: path, required: true, schema: { $ref: "#/components/schemas/UUID" } }
+      - { name: training_group_id, in: path, required: true, schema: { $ref: "#/components/schemas/UUID" } }
+      - $ref: "#/components/parameters/OrganizationContext"
+    patch:
+      operationId: updateTrainingGroupRoutine
+      tags: [Identidade]
+      summary: Atualizar dados e rotina semanal da turma
+      description: Grava a versão anterior da rotina. Sessões futuras ainda não materializadas seguem a rotina atualizada; exceções já registradas permanecem inalteradas.
+      x-sysap-implementation-status: implemented
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TrainingGroupMutation" }
+      responses:
+        "200":
+          description: Rotina atualizada.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TrainingGroup" }
+        "401": { $ref: "#/components/responses/AuthenticationRequired" }
+        "403": { $ref: "#/components/responses/MFARequired" }
+        "404": { $ref: "#/components/responses/ResourceNotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+    delete:
+      operationId: removeTrainingGroup
+      tags: [Operação]
+      summary: Arquivar turma com vínculos/histórico ou excluir turma vazia
+      description: Exige Owner ativo com AAL2. Arquiva se houver qualquer vínculo ou histórico; caso contrário, remove o grupo vazio e sua rotina semanal. Não apaga atletas, sessões ou histórico.
+      x-sysap-implementation-status: implemented
+      responses:
+        "200":
+          description: Turma arquivada ou turma vazia excluída.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [action]
+                properties: { action: { type: string, enum: [archived, deleted] } }
+        "401": { $ref: "#/components/responses/AuthenticationRequired" }
+        "403": { $ref: "#/components/responses/MFARequired" }
+        "404": { $ref: "#/components/responses/ResourceNotFound" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /v1/organizations/{organization_id}/training-groups/{training_group_id}/athletes:
+    get:
+      operationId: listTrainingGroupAthletes
+      tags: [Operação]
+      summary: Consultar atletas ativos vinculados à turma
+      description: Exige Owner ativo com AAL2. Retorna somente nome e matrícula dos atletas vinculados dentro da organização autenticada.
+      x-sysap-implementation-status: implemented
+      parameters:
+        - { name: organization_id, in: path, required: true, schema: { $ref: "#/components/schemas/UUID" } }
+        - { name: training_group_id, in: path, required: true, schema: { $ref: "#/components/schemas/UUID" } }
+        - $ref: "#/components/parameters/OrganizationContext"
+      responses:
+        "200":
+          description: Lista que pode estar vazia.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties: { items: { type: array, items: { $ref: "#/components/schemas/TrainingGroupAthlete" } } }
+        "401": { $ref: "#/components/responses/AuthenticationRequired" }
+        "403": { $ref: "#/components/responses/MFARequired" }
+        "404": { $ref: "#/components/responses/ResourceNotFound" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /v1/organizations/{organization_id}/training-sessions:
+    parameters:
+      - { name: organization_id, in: path, required: true, schema: { $ref: "#/components/schemas/UUID" } }
+      - $ref: "#/components/parameters/OrganizationContext"
+    get:
+      operationId: listTrainingSessions
+      tags: [Identidade]
+      summary: Consultar agenda administrativa por período
+      description: Consulta disponível para Owner ativo; os filtros são validados dentro da organização autenticada. O acesso do treinador aguarda vínculo entre treinador e turma.
+      x-sysap-implementation-status: implemented
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+        - { name: training_group_id, in: query, required: false, schema: { $ref: "#/components/schemas/UUID" } }
+      responses:
+        "200":
+          description: Ocorrências derivadas da rotina e sessões pontuais do período (até 93 datas inclusivas; diferença máxima de 92 dias).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TrainingSessionList" }
+        "401": { $ref: "#/components/responses/AuthenticationRequired" }
+        "403": { $ref: "#/components/responses/AccessDenied" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+    post:
+      operationId: createExtraordinaryTrainingSession
+      tags: [Identidade]
+      summary: Criar treino extraordinário
+      description: Exige Owner ativo e AAL2. Não modifica a rotina recorrente.
+      x-sysap-implementation-status: implemented
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TrainingSessionMutation" }
+      responses:
+        "201": { description: Treino pontual criado. }
+        "401": { $ref: "#/components/responses/AuthenticationRequired" }
+        "403": { $ref: "#/components/responses/MFARequired" }
+        "409": { $ref: "#/components/responses/ResourceConflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /v1/organizations/{organization_id}/training-groups/{training_group_id}/sessions/{session_date}:
+    parameters:
+      - { name: organization_id, in: path, required: true, schema: { $ref: "#/components/schemas/UUID" } }
+      - { name: training_group_id, in: path, required: true, schema: { $ref: "#/components/schemas/UUID" } }
+      - { name: session_date, in: path, required: true, schema: { type: string, format: date } }
+      - $ref: "#/components/parameters/OrganizationContext"
+    patch:
+      operationId: changeRecurringSession
+      tags: [Identidade]
+      summary: Alterar ou cancelar uma ocorrência da rotina
+      description: Guarda o estado anterior e cria/atualiza exceção somente para a data informada.
+      x-sysap-implementation-status: implemented
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TrainingSessionChange" }
+      responses:
+        "200": { description: Exceção da data registrada. }
+        "401": { $ref: "#/components/responses/AuthenticationRequired" }
+        "403": { $ref: "#/components/responses/MFARequired" }
+        "404": { $ref: "#/components/responses/ResourceNotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /v1/organizations/{organization_id}/training-sessions/{session_id}:
+    parameters:
+      - { name: organization_id, in: path, required: true, schema: { $ref: "#/components/schemas/UUID" } }
+      - { name: session_id, in: path, required: true, schema: { $ref: "#/components/schemas/UUID" } }
+      - $ref: "#/components/parameters/OrganizationContext"
+    patch:
+      operationId: updateExtraordinaryTrainingSession
+      tags: [Identidade]
+      summary: Alterar ou cancelar treino extraordinário
+      description: Apenas Owner ativo com MFA AAL2 pode alterar sessões extraordinárias da própria organização.
+      x-sysap-implementation-status: implemented
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TrainingSessionChange" }
+      responses:
+        "200": { description: Treino extraordinário alterado e versão anterior preservada. }
+        "401": { $ref: "#/components/responses/AuthenticationRequired" }
+        "403": { $ref: "#/components/responses/MFARequired" }
+        "404": { $ref: "#/components/responses/ResourceNotFound" }
+        "409": { $ref: "#/components/responses/ResourceConflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /v1/organizations/{organization_id}/athletes/{athlete_profile_id}:
+    parameters:
+      - { name: organization_id, in: path, required: true, schema: { $ref: "#/components/schemas/UUID" } }
+      - { name: athlete_profile_id, in: path, required: true, schema: { $ref: "#/components/schemas/UUID" } }
+      - $ref: "#/components/parameters/OrganizationContext"
+    get:
+      operationId: getOrganizationAthlete
+      tags: [Identidade]
+      summary: Consultar cadastro de atleta para edição administrativa
+      description: A consulta exige Owner ativo com MFA AAL2 e não retorna contato, credenciais ou dados de outra organização.
+      x-sysap-implementation-status: implemented
+      responses:
+        "200":
+          description: Dados permitidos, turmas ativas e histórico de vínculos autorizados com responsáveis; não retorna contato ou credenciais.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OrganizationAthlete" }
+        "401": { $ref: "#/components/responses/AuthenticationRequired" }
+        "403": { $ref: "#/components/responses/MFARequired" }
+        "404": { $ref: "#/components/responses/ResourceNotFound" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+    patch:
+      operationId: updateOrganizationAthlete
+      tags: [Identidade]
+      summary: Editar dados essenciais e transferir turma preservando vínculo anterior
+      description: Preserva a matrícula. A transferência exige IDs explícitos de origem e destino, encerra somente o vínculo de origem e mantém os demais vínculos ativos.
+      x-sysap-implementation-status: implemented
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AthleteUpdate" }
+      responses:
+        "200": { description: Cadastro atualizado; matrícula não muda. }
+        "401": { $ref: "#/components/responses/AuthenticationRequired" }
+        "403": { $ref: "#/components/responses/MFARequired" }
+        "404": { $ref: "#/components/responses/ResourceNotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+    delete:
+      operationId: removeOrganizationAthlete
+      tags: [Identidade]
+      summary: Excluir cadastro sem dependências ou arquivar atleta preservando histórico
+      description: >-
+        Exige Owner ativo com MFA AAL2 e escopo da organização. Exclui somente
+        atleta nunca ativado sem identidade, vínculos, tentativas de ativação
+        ou referências de histórico. Nos demais casos encerra o acesso nessa
+        organização, revoga sessões locais do tenant e arquiva sem apagar a
+        identidade, matrícula, vínculos ou histórico. Nunca remove conta do
+        Supabase Auth nem apaga dados em cascata.
+      x-sysap-implementation-status: implemented
+      responses:
+        "200":
+          description: Remoção ou arquivamento confirmado pelo banco.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [action, reason]
+                properties:
+                  action: { type: string, enum: [deleted, archived] }
+                  reason: { type: string, enum: [never_activated_without_references, identity_or_history_preserved] }
+        "401": { $ref: "#/components/responses/AuthenticationRequired" }
+        "403": { $ref: "#/components/responses/MFARequired" }
+        "404": { $ref: "#/components/responses/ResourceNotFound" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
   /v1/memberships/{membership_id}/access:
     parameters:
       - $ref: "#/components/parameters/MembershipID"
@@ -1045,6 +2102,44 @@ components:
         format: uuid
       example: 20000000-0000-4000-8000-000000000001
   responses:
+    AttendanceConflict:
+      description: >-
+        Conflito de versão ou ocorrência não comprovada (attendance_conflict),
+        atleta inelegível (athlete_not_eligible), treino cancelado
+        (session_cancelled) ou ainda não iniciado (session_not_started).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+    EvaluationConflict:
+      description: Avaliação duplicada, ausente na revisão ou com versão divergente (evaluation_conflict).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+    EvaluationNotFound:
+      description: Avaliação inexistente ou fora do escopo visível (not_found).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+    EvaluationUnproven:
+      description: Ocorrência ou elegibilidade do atleta não comprovada (eligibility_unproven).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+    FinanceChargeValidation:
+      description: Dados inválidos ou política pendente de vencimento, competência futura ou retroativa.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+    FinancePaymentValidation:
+      description: Dados inválidos ou data de pagamento futura (payment_date_in_future).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+    AcademyInternalError:
+      description: Falha interna ao consultar ou registrar frequência ou avaliação (internal_error).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
     CommandAccepted:
       description: Comando aceito sem confirmar existencia, destino ou entrega.
       headers:
@@ -1345,6 +2440,132 @@ components:
         const: Bearer
       example: Bearer
   schemas:
+    AttendanceOccurrenceKey:
+      type: string
+      description: >-
+        UUID canônico de treino extraordinário ou routine:{uuid-da-turma}:{data-AAAA-MM-DD}
+        para ocorrência recorrente. Não é o UUID persistido da chamada.
+    AttendanceStatus:
+      type: string
+      enum: [present, absent, excused]
+    AttendanceOpenInput:
+      type: object
+      additionalProperties: false
+      required: [occurrence, training_group_id, session_date]
+      properties:
+        occurrence: { $ref: "#/components/schemas/AttendanceOccurrenceKey" }
+        training_group_id: { $ref: "#/components/schemas/UUID" }
+        session_date: { type: string, format: date }
+        athlete_profile_id: { type: [string, "null"], format: uuid, enum: ["00000000-0000-0000-0000-000000000000", null], description: "Deve ser omitido, nulo ou UUID zero ao abrir uma chamada." }
+        status: { type: string, const: "", description: Deve ser omitido ou vazio ao abrir uma chamada. }
+        expected_version: { type: integer, const: 0, description: Deve ser omitido ou zero ao abrir uma chamada. }
+    AttendanceDecisionInput:
+      type: object
+      additionalProperties: false
+      required: [occurrence, training_group_id, session_date, athlete_profile_id, status]
+      properties:
+        occurrence: { $ref: "#/components/schemas/AttendanceOccurrenceKey" }
+        training_group_id: { $ref: "#/components/schemas/UUID" }
+        session_date: { type: string, format: date }
+        athlete_profile_id: { $ref: "#/components/schemas/UUID" }
+        status: { $ref: "#/components/schemas/AttendanceStatus" }
+        expected_version: { type: integer, format: int64, minimum: 0, default: 0 }
+    AttendanceResult:
+      type: object
+      required: [occurrence_id, training_group_id, session_date, athlete_profile_id, status, version, original_start]
+      properties:
+        occurrence_id: { $ref: "#/components/schemas/UUID" }
+        training_group_id: { $ref: "#/components/schemas/UUID" }
+        session_date: { type: string, format: date }
+        athlete_profile_id: { $ref: "#/components/schemas/UUID" }
+        status: { $ref: "#/components/schemas/AttendanceStatus" }
+        version: { type: integer, format: int64, minimum: 1 }
+        original_start: { type: string, format: date-time }
+    AttendanceRosterEntry:
+      type: object
+      required: [athlete_profile_id, name, status, version]
+      properties:
+        athlete_profile_id: { $ref: "#/components/schemas/UUID" }
+        name: { type: string }
+        status:
+          description: Nulo quando não há decisão; não significa falta.
+          oneOf:
+            - { $ref: "#/components/schemas/AttendanceStatus" }
+            - { type: "null" }
+        version: { type: [integer, "null"], format: int64, minimum: 1 }
+    AttendanceOpenResult:
+      type: object
+      required: [occurrence_id, original_start, roster]
+      properties:
+        occurrence_id: { $ref: "#/components/schemas/UUID" }
+        original_start: { type: string, format: date-time }
+        roster: { type: array, items: { $ref: "#/components/schemas/AttendanceRosterEntry" } }
+    EvaluationGrade:
+      type: [number, "null"]
+      minimum: 0
+      maximum: 10
+      multipleOf: 0.1
+      description: Nota de 0 a 10 em décimos ou nulo; JSON numérico aceita no máximo uma casa decimal, sem sinal ou expoente.
+    EvaluationGrades:
+      type: array
+      minItems: 10
+      maxItems: 10
+      description: >-
+        Exatamente dez notas, cada uma de 0 a 10 ou nula, nesta ordem:
+        1. Passe; 2. Controle de bola; 3. Finalização; 4. Drible;
+        5. Posicionamento; 6. Tomada de decisão; 7. Velocidade e agilidade;
+        8. Resistência; 9. Foco e reação aos erros; 10. Trabalho em equipe.
+      items: { $ref: "#/components/schemas/EvaluationGrade" }
+    EvaluationCreateInput:
+      type: object
+      additionalProperties: false
+      required: [occurrence_id, athlete_id, grades]
+      properties:
+        occurrence_id: { $ref: "#/components/schemas/AttendanceOccurrenceKey" }
+        athlete_id: { $ref: "#/components/schemas/UUID" }
+        version: { type: integer, const: 0, description: Deve ser omitida ou zero na criação. }
+        grades: { $ref: "#/components/schemas/EvaluationGrades" }
+        feedback: { type: string, maxLength: 4000, default: "" }
+    EvaluationRevisionInput:
+      type: object
+      additionalProperties: false
+      required: [version, grades]
+      properties:
+        version: { type: integer, format: int64, minimum: 1, description: Versão atual esperada. }
+        grades: { $ref: "#/components/schemas/EvaluationGrades" }
+        feedback: { type: string, maxLength: 4000, default: "" }
+        occurrence_id: { type: string, const: "", description: Deve ser omitido ou vazio na revisão. }
+        athlete_id: { type: [string, "null"], format: uuid, enum: ["00000000-0000-0000-0000-000000000000", null], description: "Deve ser omitido, nulo ou UUID zero na revisão." }
+    EvaluationSummaryList:
+      type: object
+      required: [items, has_more]
+      properties:
+        items: { type: array, maxItems: 20, items: { $ref: "#/components/schemas/EvaluationSummary" } }
+        has_more: { type: boolean, description: Indica se há resultados após esta página. }
+    EvaluationSummary:
+      type: object
+      required: [id, session_date, training_group_name, average, classification]
+      properties:
+        id: { $ref: "#/components/schemas/UUID" }
+        session_date: { type: string, format: date }
+        training_group_name: { type: string }
+        average: { $ref: "#/components/schemas/EvaluationGrade" }
+        classification: { type: [string, "null"], enum: [red, yellow, dark_green, light_green, special, null] }
+    Evaluation:
+      type: object
+      required: [id, athlete_id, occurrence_id, version, grades, average, classification, feedback, changed_at]
+      properties:
+        id: { $ref: "#/components/schemas/UUID" }
+        athlete_id: { $ref: "#/components/schemas/UUID" }
+        occurrence_id: { $ref: "#/components/schemas/AttendanceOccurrenceKey" }
+        version: { type: integer, format: int64, minimum: 1 }
+        grades: { $ref: "#/components/schemas/EvaluationGrades" }
+        average:
+          description: Média das notas não nulas, arredondada ao décimo mais próximo; nula se não houver notas.
+          allOf: [{ $ref: "#/components/schemas/EvaluationGrade" }]
+        classification: { type: [string, "null"], enum: [red, yellow, dark_green, light_green, special, null] }
+        feedback: { type: string, maxLength: 4000 }
+        changed_at: { type: string, format: date-time }
     RequestID:
       type: string
       pattern: "^[0-9a-f]+$"
@@ -1501,6 +2722,7 @@ components:
         - owner
         - trainer
         - athlete
+        - guardian
       description: Papel confirmado no estado autoritativo do SysAP.
     MembershipAccessStatus:
       type: string
@@ -1549,6 +2771,38 @@ components:
           type: string
           enum: [email, manual]
           description: "Canal de entrega da matrícula: e-mail ou presencial (manual)."
+        guardians:
+          type: array
+          maxItems: 4
+          items:
+            $ref: "#/components/schemas/AthleteGuardianLinkRequest"
+          description: >-
+            Exigido pela API para atleta menor de 15 anos. Um vínculo é feito
+            somente por seleção explícita de conta ativa ou criação de nova
+            conta com e-mail único; contatos iguais não associam identidades.
+    AthleteGuardianLinkRequest:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [existing_profile_id, relationship_label]
+          properties:
+            existing_profile_id: { $ref: "#/components/schemas/UUID" }
+            relationship_label: { type: string, minLength: 1, maxLength: 80 }
+            is_legal_guardian: { type: boolean }
+            has_financial_access: { type: boolean }
+        - type: object
+          additionalProperties: false
+          required: [full_name, email, relationship_label]
+          properties:
+            full_name: { $ref: "#/components/schemas/FullNameInput" }
+            email:
+              type: string
+              format: email
+              maxLength: 254
+              description: E-mail exclusivo que identificará a conta própria do responsável.
+            relationship_label: { type: string, minLength: 1, maxLength: 80 }
+            is_legal_guardian: { type: boolean }
+            has_financial_access: { type: boolean }
     AthleteInvitationResponse:
       type: object
       additionalProperties: false
@@ -1581,6 +2835,16 @@ components:
           type: string
           enum: [sending, sent, failed, unknown, not_applicable]
           description: Estado seguro da tentativa; unknown não permite reenvio automático.
+        guardians:
+          type: array
+          items:
+            type: object
+            required: [profile_id, status]
+            properties:
+              profile_id: { $ref: "#/components/schemas/UUID" }
+              invitation_id: { $ref: "#/components/schemas/UUID" }
+              access_identifier: { $ref: "#/components/schemas/EnrollmentNumber" }
+              status: { type: string, enum: [pending_activation, active] }
     ActivationStartRequest:
       type: object
       additionalProperties: false
@@ -1660,16 +2924,19 @@ components:
           format: password
           description: Senha do atleta
     LoginRequest:
-      type: object
-      additionalProperties: false
-      required:
-        - enrollment_number
-        - password
-      properties:
-        enrollment_number:
-          $ref: "#/components/schemas/EnrollmentNumber"
-        password:
-          $ref: "#/components/schemas/PasswordInput"
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [enrollment_number, password]
+          properties:
+            enrollment_number: { $ref: "#/components/schemas/EnrollmentNumber" }
+            password: { $ref: "#/components/schemas/PasswordInput" }
+        - type: object
+          additionalProperties: false
+          required: [access_identifier, password]
+          properties:
+            access_identifier: { $ref: "#/components/schemas/EnrollmentNumber" }
+            password: { $ref: "#/components/schemas/PasswordInput" }
     LoginResponse:
       type: object
       additionalProperties: false
@@ -1825,6 +3092,235 @@ components:
           writeOnly: true
         password:
           $ref: "#/components/schemas/PasswordInput"
+    TrainingGroupSchedule:
+      type: object
+      additionalProperties: false
+      required: [weekday, starts_at, ends_at]
+      properties:
+        weekday: { type: integer, minimum: 0, maximum: 6, description: Domingo=0 até sábado=6. }
+        starts_at: { type: string, pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$" }
+        ends_at: { type: string, pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$" }
+    TrainingGroupMutation:
+      type: object
+      additionalProperties: false
+      required: [name, location, schedule]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        location: { type: string, maxLength: 200, description: Vazio significa local não informado. }
+        schedule:
+          type: array
+          maxItems: 7
+          items: { $ref: "#/components/schemas/TrainingGroupSchedule" }
+    TrainingGroupCreate:
+      allOf:
+        - $ref: "#/components/schemas/TrainingGroupMutation"
+        - type: object
+          properties:
+            schedule:
+              type: array
+              minItems: 1
+              maxItems: 7
+              items: { $ref: "#/components/schemas/TrainingGroupSchedule" }
+    TrainingGroup:
+      type: object
+      additionalProperties: false
+      required: [id, name, location, status, schedule]
+      properties:
+        id: { $ref: "#/components/schemas/UUID" }
+        name: { type: string }
+        location: { type: string }
+        status: { type: string, enum: [active, archived] }
+        schedule: { type: array, items: { $ref: "#/components/schemas/TrainingGroupSchedule" } }
+    TrainingGroupAthlete:
+      type: object
+      additionalProperties: false
+      required: [athlete_id, name, enrollment_number]
+      properties:
+        athlete_id: { $ref: "#/components/schemas/UUID" }
+        name: { type: string }
+        enrollment_number: { $ref: "#/components/schemas/EnrollmentNumber" }
+    FinanceSettingsInput:
+      type: object
+      additionalProperties: false
+      required: [amount_cents, due_day]
+      properties:
+        amount_cents: { type: integer, format: int64, minimum: 1, description: Valor em centavos. }
+        due_day: { type: integer, minimum: 1, maximum: 28 }
+    FinanceCharge:
+      type: object
+      additionalProperties: false
+      required: [id, athlete_id, competence, due_date, amount_cents, status, paid_on, paid_by_membership_id]
+      properties:
+        id: { $ref: "#/components/schemas/UUID" }
+        athlete_id: { $ref: "#/components/schemas/UUID" }
+        competence: { type: string, pattern: '^\d{4}-\d{2}$' }
+        due_date: { type: string, format: date }
+        amount_cents: { type: integer, format: int64, minimum: 1 }
+        status: { type: string, enum: [pending, paid, overdue] }
+        paid_on: { type: [string, "null"], format: date }
+        paid_by_membership_id: { type: [string, "null"], format: uuid, description: Identificador do vínculo do operador que registrou o pagamento; nulo quando não há pagamento registrado. }
+    FinanceChargeList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/FinanceCharge" } }
+    FinancePaymentInput:
+      type: object
+      additionalProperties: false
+      required: [amount_cents, paid_on, method, confirmed]
+      properties:
+        amount_cents: { type: integer, format: int64, minimum: 1 }
+        paid_on: { type: string, format: date, description: Data civil do recebimento; não pode ser posterior à data atual em America/Fortaleza. }
+        method: { type: string, minLength: 1, maxLength: 80 }
+        note: { type: string, maxLength: 500 }
+        confirmed: { type: boolean, const: true }
+    GeneralNoticeInput:
+      type: object
+      additionalProperties: false
+      required: [training_group_id, title, body, status]
+      properties:
+        training_group_id: { type: [string, "null"], format: uuid, description: Nulo destina o aviso à organização. }
+        title: { type: string, minLength: 1, maxLength: 120 }
+        body: { type: string, minLength: 1, maxLength: 4000 }
+        status: { type: string, enum: [draft, published, archived] }
+    GeneralNotice:
+      type: object
+      additionalProperties: false
+      required: [id, training_group_id, title, body, status, created_at, updated_at]
+      properties:
+        id: { $ref: "#/components/schemas/UUID" }
+        training_group_id: { type: [string, "null"], format: uuid }
+        title: { type: string, minLength: 1, maxLength: 120 }
+        body: { type: string, minLength: 1, maxLength: 4000 }
+        status: { type: string, enum: [draft, published, archived] }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    GeneralNoticeList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/GeneralNotice" } }
+    AthleteTrainingNotice:
+      type: object
+      additionalProperties: false
+      required: [id, training_group_name, session_date, starts_at, ends_at, location, status, reason, created_at]
+      properties:
+        id: { $ref: "#/components/schemas/UUID" }
+        training_group_name: { type: string }
+        session_date: { type: string, format: date }
+        starts_at: { type: string }
+        ends_at: { type: string }
+        location: { type: string }
+        status: { type: string, enum: [confirmed, changed, cancelled] }
+        reason: { type: string }
+        created_at: { type: string, format: date-time }
+    AthleteTrainingNoticeList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: { type: array, maxItems: 100, items: { $ref: "#/components/schemas/AthleteTrainingNotice" } }
+    AthleteTrainingGroup:
+      type: object
+      additionalProperties: false
+      required: [id, name, location, schedule]
+      properties:
+        id: { $ref: "#/components/schemas/UUID" }
+        name: { type: string }
+        location: { type: string }
+        schedule: { type: array, items: { $ref: "#/components/schemas/TrainingGroupSchedule" } }
+    OrganizationAthlete:
+      type: object
+      additionalProperties: false
+      required: [athlete_id, name, enrollment_number, birth_date, locality, football_position, training_groups, guardians]
+      properties:
+        athlete_id: { $ref: "#/components/schemas/UUID" }
+        name: { type: string }
+        enrollment_number: { $ref: "#/components/schemas/EnrollmentNumber" }
+        birth_date: { type: string }
+        locality: { type: string }
+        football_position: { type: string }
+        training_groups:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, name]
+            properties:
+              id: { $ref: "#/components/schemas/UUID" }
+              name: { type: string }
+        guardians:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [link_id, profile_id, access_identifier, name, relationship_label, account_status, link_status, is_legal_guardian, has_financial_access, authorized_at]
+            properties:
+              link_id: { $ref: "#/components/schemas/UUID" }
+              profile_id: { $ref: "#/components/schemas/UUID" }
+              access_identifier: { $ref: "#/components/schemas/EnrollmentNumber" }
+              name: { type: string }
+              relationship_label: { type: string }
+              account_status: { type: string, enum: [active, pending_activation, suspended, closed] }
+              link_status: { type: string, enum: [active, closed] }
+              is_legal_guardian: { type: boolean }
+              has_financial_access: { type: boolean }
+              authorized_at: { type: string, format: date-time }
+              closed_at: { type: string, format: date-time }
+    TrainingSessionMutation:
+      type: object
+      additionalProperties: false
+      required: [training_group_id, session_date, starts_at, ends_at]
+      properties:
+        training_group_id: { $ref: "#/components/schemas/UUID" }
+        session_date: { type: string, format: date }
+        starts_at: { type: string, pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$" }
+        ends_at: { type: string, pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$" }
+        location: { type: string, maxLength: 200 }
+        status: { type: string, enum: [confirmed, changed, cancelled] }
+        reason: { type: string, maxLength: 300 }
+    TrainingSessionChange:
+      type: object
+      additionalProperties: false
+      required: [training_group_id, session_date, starts_at, ends_at, status, reason]
+      properties:
+        training_group_id: { $ref: "#/components/schemas/UUID" }
+        session_date: { type: string, format: date }
+        starts_at: { type: string, pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$" }
+        ends_at: { type: string, pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$" }
+        location: { type: string, maxLength: 200 }
+        status: { type: string, enum: [changed, cancelled] }
+        reason: { type: string, minLength: 1, maxLength: 300 }
+    TrainingSession:
+      type: object
+      required: [session_id, training_group_id, training_group_name, session_date, starts_at, ends_at, location, status, is_extraordinary, is_recurring]
+      properties:
+        session_id: { type: string }
+        training_group_id: { $ref: "#/components/schemas/UUID" }
+        training_group_name: { type: string }
+        session_date: { type: string, format: date }
+        starts_at: { type: string }
+        ends_at: { type: string }
+        location: { type: string }
+        status: { type: string, enum: [confirmed, changed, cancelled] }
+        reason: { type: string }
+        is_extraordinary: { type: boolean }
+        is_recurring: { type: boolean }
+    TrainingSessionList:
+      type: object
+      required: [items]
+      properties: { items: { type: array, items: { $ref: "#/components/schemas/TrainingSession" } } }
+    AthleteUpdate:
+      type: object
+      additionalProperties: false
+      required: [name, birth_date, locality, football_position]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 160 }
+        birth_date: { type: string, format: date, description: String vazia limpa o campo. }
+        locality: { type: string, maxLength: 200 }
+        football_position: { type: string, enum: ["", goalkeeper, defender, midfielder, forward] }
+        current_training_group_id: { $ref: "#/components/schemas/UUID", description: Vínculo ativo de origem; deve ser enviado junto com a turma de destino. }
+        training_group_id: { $ref: "#/components/schemas/UUID", description: Turma de destino ativa, na mesma organização. }
     CommandAcceptedResponse:
       type: object
       additionalProperties: false

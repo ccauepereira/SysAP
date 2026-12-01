@@ -10,7 +10,9 @@ export const dynamic = "force-dynamic";
 
 export default async function LoginPage() {
   const session = await getSession();
-  if (session.status === "authenticated") redirect("/");
+  if (session.status === "authenticated") {
+    redirect(session.user.role === "athlete" ? "/atleta" : session.user.role === "guardian" ? "/responsavel" : "/");
+  }
 
   return (
     <>

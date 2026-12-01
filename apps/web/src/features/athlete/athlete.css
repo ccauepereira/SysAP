@@ -1,0 +1,65 @@
+.athlete-area { min-height: 100vh; position: relative; background: var(--background); color: var(--text-primary); }
+.athlete-area a { color: var(--brand-gold-hover); text-decoration: none; }
+.athlete-sidebar { display: none; }
+.athlete-main { max-width: 1150px; margin: auto; }
+.athlete-mobile-brand { padding: 16px 24px 0; }
+.athlete-brand { display: flex; align-items: center; gap: 12px; }
+.athlete-brand img { object-fit: contain; flex: none; }
+.athlete-brand div { display: grid; }
+.athlete-brand strong { font-size: 1.15rem; }
+.athlete-brand span, .athlete-muted, .athlete-help, .athlete-details dt { color: var(--text-secondary); }
+.athlete-brand span { font-size: .75rem; }
+.athlete-content { margin: 0 auto; padding: 36px 24px calc(110px + env(safe-area-inset-bottom)); max-width: 800px; }
+.athlete-content h1 { font-size: clamp(1.8rem, 6vw, 2.5rem); line-height: 1.2; margin: 16px 0 8px; overflow-wrap: anywhere; }
+.athlete-content h2 { font-size: 1.05rem; line-height: 1.4; margin: 28px 0 12px; }
+.athlete-content p { line-height: 1.6; }
+.athlete-eyebrow { color: var(--brand-gold-hover); font-size: .7rem; font-weight: 700; letter-spacing: .14em; }
+.athlete-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-top: 32px; }
+.athlete-heading h2 { margin: 0 0 16px; }
+.athlete-heading a { font-size: .85rem; min-height: 44px; display: inline-flex; align-items: center; }
+.athlete-notice, .athlete-card { background: var(--surface-elevated); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 20px; }
+.athlete-notice h2, .athlete-card h2 { margin: 0 0 8px; }
+.athlete-notice p, .athlete-card p { color: var(--text-secondary); margin: 0; font-size: .9rem; }
+.athlete-shortcuts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.athlete-shortcuts a { background: var(--surface-elevated); border: 1px solid var(--border); border-radius: var(--radius-md); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 12px 4px; min-height: 100px; text-align: center; font-size: .75rem; overflow-wrap: anywhere; }
+.athlete-shortcuts a span { color: var(--text-primary); }
+.athlete-help { font-size: .85rem; margin-top: 28px; }
+.athlete-details { margin: 0; }
+.athlete-details div { border-bottom: 1px solid var(--border); padding: 14px 0; }
+.athlete-details dt { font-size: .8rem; }
+.athlete-details dd { margin: 6px 0 0; overflow-wrap: anywhere; }
+.athlete-row-link { border-bottom: 1px solid var(--border); min-height: 56px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.athlete-area .athlete-row-link { color: var(--text-primary); }
+.athlete-row-link span { color: var(--brand-gold-hover); }
+.athlete-logout { margin-top: 24px; }
+.athlete-session-list { display: grid; gap: 12px; }
+.athlete-session-card { display: grid; gap: 8px; }
+.athlete-session-card h2 { font-size: 1.2rem; margin: 0; }
+.athlete-session-card > p { color: var(--text-secondary); margin: 0; overflow-wrap: anywhere; }
+.athlete-session-head { align-items: center; display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; }
+.athlete-session-status { border-radius: 6px; display: inline-flex; font-size: .75rem; font-weight: 700; min-height: 32px; align-items: center; padding: 4px 9px; }
+.athlete-session-confirmed { background: color-mix(in srgb, var(--status-good) 18%, transparent); color: var(--status-good); }
+.athlete-session-changed { background: color-mix(in srgb, var(--status-warning) 18%, transparent); color: var(--status-warning); }
+.athlete-session-cancelled { background: color-mix(in srgb, var(--status-critical) 18%, transparent); color: var(--status-critical); }
+.athlete-session-reason { border-left: 3px solid var(--brand-gold); padding-left: 10px; }
+.athlete-agenda { display: grid; gap: 1rem; margin-top: 1rem; min-width: 0; }
+.athlete-agenda > h2 { margin: .25rem 0 0; }
+.athlete-training-notice { display: grid; gap: .5rem; }
+.athlete-training-notice p { margin: 0; overflow-wrap: anywhere; }
+.athlete-notice-list { display: grid; gap: .75rem; }
+.athlete-notice-count { background: var(--surface-elevated); border-radius: 999px; color: var(--text-secondary); font-size: .7rem; font-weight: 500; padding: .25rem .5rem; vertical-align: middle; }
+.athlete-notice-footnote { color: var(--text-secondary); font-size: .75rem; margin-top: .35rem !important; }
+.athlete-logout button { min-height: 48px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-elevated); color: var(--text-primary); padding: 0 20px; cursor: pointer; }
+.athlete-bottom { background: var(--surface); border-top: 1px solid var(--border); position: fixed; bottom: 0; left: 0; right: 0; z-index: 20; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 8px 8px max(8px, env(safe-area-inset-bottom)); }
+.athlete-area .athlete-bottom a { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 52px; color: var(--text-secondary); font-size: .72rem; border-radius: var(--radius-sm); }
+.athlete-area .athlete-bottom a[aria-current], .athlete-sidebar-nav a[aria-current="page"] { background: var(--surface-elevated); color: var(--brand-gold-hover); }
+@media (min-width: 768px) {
+  .athlete-sidebar { background: var(--surface); border-right: 1px solid var(--border); display: block; position: fixed; inset: 0 auto 0 0; width: 240px; padding: 24px 16px; overflow-y: auto; }
+  .athlete-sidebar .athlete-eyebrow { margin: 32px 8px 12px; }
+  .athlete-sidebar-nav { display: grid; gap: 4px; }
+  .athlete-area .athlete-sidebar-nav a { color: var(--text-secondary); display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 8px 12px; border-radius: var(--radius-sm); }
+  .athlete-area .athlete-sidebar-nav a[aria-current="page"] { color: var(--brand-gold-hover); }
+  .athlete-main { margin-left: 240px; }
+  .athlete-mobile-brand, .athlete-bottom { display: none; }
+  .athlete-area .athlete-content { margin: 0 auto; padding: 64px 40px; }
+}

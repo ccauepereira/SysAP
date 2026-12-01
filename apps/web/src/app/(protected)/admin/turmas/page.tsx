@@ -3,6 +3,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Card, Badge } from "@/features/product/product-ui";
 import { CreateTrainingGroupForm } from "@/features/admin/create-training-group-form";
+import { TrainingGroupMembers } from "@/features/admin/training-group-members";
 import { getAccessToken } from "@/lib/auth/cookies";
 import { requireSession } from "@/lib/auth/session";
 
@@ -11,6 +12,9 @@ export const metadata: Metadata = { title: "Turmas" };
 type TrainingGroup = {
   readonly id: string;
   readonly name: string;
+  readonly location: string;
+  readonly status: "active" | "archived";
+  readonly schedule: readonly { readonly weekday: number; readonly starts_at: string; readonly ends_at: string }[];
 };
 
 async function getTrainingGroups(organizationId: string): Promise<
@@ -24,7 +28,7 @@ async function getTrainingGroups(organizationId: string): Promise<
 
     const apiUrl = process.env.SYSAP_API_BASE_URL || "http://127.0.0.1:8080";
     const response = await fetch(
-      `${apiUrl}/v1/organizations/${encodeURIComponent(organizationId)}/training-groups`,
+      `${apiUrl}/v1/organizations/${encodeURIComponent(organizationId)}/training-groups?include_archived=true`,
       {
         headers: {
           Authorization: `Bearer ${token}`,
@@ -40,14 +44,15 @@ async function getTrainingGroups(organizationId: string): Promise<
     if (!response.ok) return { status: "error" };
 
     const data = (await response.json()) as {
-      items?: Array<{ id?: unknown; name?: unknown }>;
+      items?: Array<{ id?: unknown; name?: unknown; location?: unknown; status?: unknown; schedule?: unknown }>;
     };
     if (!Array.isArray(data.items)) return { status: "error" };
 
     const items: TrainingGroup[] = [];
     for (const item of data.items) {
-      if (typeof item.id === "string" && typeof item.name === "string") {
-        items.push({ id: item.id, name: item.name });
+      if (typeof item.id === "string" && typeof item.name === "string" && typeof item.location === "string" && (item.status === "active" || item.status === "archived") && Array.isArray(item.schedule)) {
+        const schedule = item.schedule.filter((entry): entry is { weekday: number; starts_at: string; ends_at: string } => typeof entry === "object" && entry !== null && "weekday" in entry && typeof entry.weekday === "number" && "starts_at" in entry && typeof entry.starts_at === "string" && "ends_at" in entry && typeof entry.ends_at === "string");
+        items.push({ id: item.id, name: item.name, location: item.location, status: item.status, schedule });
       }
     }
     return { status: "ready", items };
@@ -67,7 +72,7 @@ export default async function TrainingGroupsPage() {
     <div className="product-page">
       <header className="product-header">
         <h1>Turmas</h1>
-        <p>Gestão e consulta das turmas ativas da academia.</p>
+        <p>Gestão das turmas, rotinas e atletas vinculados.</p>
       </header>
 
       <div className="product-actions">
@@ -83,7 +88,7 @@ export default async function TrainingGroupsPage() {
         <Card>
           <h2 id="create-group-heading">Criar nova turma</h2>
           <p>
-            Informe o nome descritivo da turma com categoria e turno (ex.: Sub-15 Manhã, Sub-17 Tarde).
+            Cadastre dias e horários reais. A agenda futura acompanha a rotina vigente, exceto ocorrências pontuais já registradas.
           </p>
           <CreateTrainingGroupForm />
         </Card>
@@ -121,9 +126,12 @@ export default async function TrainingGroupsPage() {
                       ID: {group.id.slice(0, 8)}…
                     </p>
                   </div>
-                  <Badge tone="success">Ativa</Badge>
+                  <Badge tone={group.status === "active" ? "success" : "neutral"}>{group.status === "active" ? "Ativa" : "Arquivada"}</Badge>
                 </div>
-                <div className="product-actions" style={{ marginTop: "0.5rem" }}>
+                <p>{group.location || "Local não informado"}</p>
+                <ul className="routine-summary">{group.schedule.map((slot) => <li key={slot.weekday}>{["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"][slot.weekday]} · {slot.starts_at}–{slot.ends_at}</li>)}</ul>
+                {group.status === "active" && <details className="routine-edit"><summary>Editar nome, local ou rotina</summary><CreateTrainingGroupForm key={group.id + group.schedule.map((slot) => slot.starts_at).join("")} initialGroup={group} /></details>}
+                {group.status === "active" && <div className="product-actions" style={{ marginTop: "0.5rem" }}>
                   <Link
                     className="product-button product-button-secondary"
                     href={`/admin/atletas/novo`}
@@ -131,7 +139,8 @@ export default async function TrainingGroupsPage() {
                   >
                     Cadastrar atleta nesta turma
                   </Link>
-                </div>
+                </div>}
+                <TrainingGroupMembers groupId={group.id} groupName={group.name} archived={group.status === "archived"} canDelete={user.role === "owner"} />
               </Card>
             ))}
           </div>

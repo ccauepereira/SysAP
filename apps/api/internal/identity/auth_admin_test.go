@@ -3,8 +3,10 @@ package identity
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -37,8 +39,15 @@ func TestSupabaseAuthAdmin_CreateUserWithEmail(t *testing.T) {
 		if r.Method != http.MethodPost {
 			t.Errorf("Unexpected method: %s", r.Method)
 		}
-
 		action := r.Header.Get("X-Test-Action")
+		if action == "" {
+			var payload map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+				t.Errorf("Could not decode user payload: %v", err)
+			} else if _, hasPhone := payload["phone"]; hasPhone {
+				t.Errorf("email identity must not bind the athlete contact phone to Supabase Auth")
+			}
+		}
 
 		if action == "timeout" {
 			time.Sleep(50 * time.Millisecond)
@@ -53,6 +62,46 @@ func TestSupabaseAuthAdmin_CreateUserWithEmail(t *testing.T) {
 
 		if action == "403" {
 			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		if action == "phone-conflict" {
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_ = json.NewEncoder(w).Encode(map[string]string{"code": "phone_exists", "message": "redacted provider text"})
+			return
+		}
+		if action == "email-conflict" {
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": http.StatusBadRequest, "error_code": "email_exists", "msg": "redacted provider text"})
+			return
+		}
+		if action == "email-conflict-with-malformed-code" {
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": []string{"unexpected"}, "error_code": "email_exists", "msg": "redacted provider text"})
+			return
+		}
+		if action == "phone-conflict-with-malformed-error-code" {
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": "phone_exists", "error_code": 409, "msg": "redacted provider text"})
+			return
+		}
+		if action == "weak-password" {
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error_code": "weak_password", "msg": "password details must not escape"})
+			return
+		}
+		if action == "unclassified" {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error_code": "internal_error", "msg": "private detail test@example.test"})
+			return
+		}
+		if action == "missing-error-code" {
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": http.StatusUnprocessableEntity, "msg": "private provider message"})
+			return
+		}
+		if action == "typed-error-code" {
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": []string{"email_exists"}, "error_code": 409, "msg": "private provider message"})
 			return
 		}
 
@@ -99,7 +148,7 @@ func TestSupabaseAuthAdmin_CreateUserWithEmail(t *testing.T) {
 		if err == nil {
 			t.Fatal("Expected error, got nil")
 		}
-		if err != errAuthUnavailable {
+		if !errors.Is(err, errAuthUnavailable) {
 			t.Errorf("Expected errAuthUnavailable, got %v", err)
 		}
 		if strings.Contains(err.Error(), expectedAPIKey) {
@@ -107,13 +156,88 @@ func TestSupabaseAuthAdmin_CreateUserWithEmail(t *testing.T) {
 		}
 	})
 
+	t.Run("existing Auth identity is a conflict", func(t *testing.T) {
+		authAdmin := createAuthAdmin("phone-conflict", 1*time.Second)
+		_, err := authAdmin.CreateUserWithEmail(ctx, "test@example.com", "+5511999999999", "password123")
+		if !errors.Is(err, errAuthIdentityConflict) {
+			t.Fatalf("error category = %v, want identity conflict", err)
+		}
+		if strings.Contains(err.Error(), "redacted provider text") || strings.Contains(err.Error(), expectedAPIKey) {
+			t.Fatal("Auth provider response leaked through the adapter")
+		}
+	})
+
+	t.Run("email conflict is classified regardless of provider status field shape", func(t *testing.T) {
+		authAdmin := createAuthAdmin("email-conflict", time.Second)
+		_, err := authAdmin.CreateUserWithEmail(ctx, "test@example.com", "+5511999999999", "password123")
+		if !errors.Is(err, errAuthIdentityConflict) {
+			t.Fatalf("error category = %v, want identity conflict", err)
+		}
+		if strings.Contains(err.Error(), "redacted provider text") || strings.Contains(err.Error(), "test@example.com") {
+			t.Fatal("provider response leaked through the adapter")
+		}
+	})
+
+	for _, action := range []string{"email-conflict-with-malformed-code", "phone-conflict-with-malformed-error-code"} {
+		t.Run("valid conflict evidence survives malformed sibling field: "+action, func(t *testing.T) {
+			authAdmin := createAuthAdmin(action, time.Second)
+			_, err := authAdmin.CreateUserWithEmail(ctx, "test@example.com", "+5511999999999", "password123")
+			if !errors.Is(err, errAuthIdentityConflict) {
+				t.Fatalf("error category = %v, want identity conflict", err)
+			}
+			if strings.Contains(err.Error(), "redacted provider text") || strings.Contains(err.Error(), "test@example.com") {
+				t.Fatal("provider response leaked through the adapter")
+			}
+		})
+	}
+
+	t.Run("weak password remains a safe validation category", func(t *testing.T) {
+		authAdmin := createAuthAdmin("weak-password", time.Second)
+		_, err := authAdmin.CreateUserWithEmail(ctx, "test@example.com", "+5511999999999", "password123")
+		if !errors.Is(err, errAuthWeakPassword) {
+			t.Fatalf("error category = %v, want weak password", err)
+		}
+		if strings.Contains(err.Error(), "password details") || strings.Contains(err.Error(), "password123") {
+			t.Fatal("provider response or password leaked through the adapter")
+		}
+	})
+
+	t.Run("provider diagnostics retain only safe status and allowlisted code", func(t *testing.T) {
+		authAdmin := createAuthAdmin("unclassified", time.Second)
+		_, err := authAdmin.CreateUserWithEmail(ctx, "test@example.com", "+5511999999999", "password123")
+		var providerFailure *authProviderFailure
+		if !errors.As(err, &providerFailure) {
+			t.Fatalf("error category = %T, want safe provider failure", err)
+		}
+		if providerFailure.status != http.StatusServiceUnavailable || providerFailure.code != "unclassified" {
+			t.Fatalf("safe provider diagnostic = %d/%q", providerFailure.status, providerFailure.code)
+		}
+		if strings.Contains(err.Error(), "private detail") || strings.Contains(err.Error(), "test@example.test") || strings.Contains(err.Error(), "password123") {
+			t.Fatal("provider details leaked through the adapter")
+		}
+	})
+
+	for _, action := range []string{"missing-error-code", "typed-error-code"} {
+		t.Run("unrecognized provider error shape remains unavailable: "+action, func(t *testing.T) {
+			authAdmin := createAuthAdmin(action, time.Second)
+			_, err := authAdmin.CreateUserWithEmail(ctx, "test@example.com", "+5511999999999", "password123")
+			var providerFailure *authProviderFailure
+			if !errors.As(err, &providerFailure) || !errors.Is(err, errAuthUnavailable) || providerFailure.code != "unclassified" {
+				t.Fatalf("provider error was not safely classified as unavailable: %T", err)
+			}
+			if strings.Contains(err.Error(), "private provider message") || strings.Contains(err.Error(), "email_exists") {
+				t.Fatal("unrecognized provider response details leaked through adapter")
+			}
+		})
+	}
+
 	t.Run("Timeout", func(t *testing.T) {
 		authAdmin := createAuthAdmin("timeout", 10*time.Millisecond)
 		_, err := authAdmin.CreateUserWithEmail(ctx, "test@example.com", "+5511999999999", "password123")
 		if err == nil {
 			t.Fatal("Expected error, got nil")
 		}
-		if err != errAuthUnavailable {
+		if !errors.Is(err, errAuthUnavailable) {
 			t.Errorf("Expected errAuthUnavailable, got %v", err)
 		}
 		if strings.Contains(err.Error(), expectedAPIKey) {
@@ -127,10 +251,46 @@ func TestSupabaseAuthAdmin_CreateUserWithEmail(t *testing.T) {
 		if err == nil {
 			t.Fatal("Expected error, got nil")
 		}
-		if err != errAuthUnavailable {
+		if !errors.Is(err, errAuthUnavailable) {
 			t.Errorf("Expected errAuthUnavailable, got: %v", err)
 		}
 	})
+}
+
+func TestSupabaseAuthAdmin_EmailIdentityDoesNotBindSharedContactPhone(t *testing.T) {
+	var received map[string]any
+	expectedID := uuid.New()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&received); err != nil {
+			t.Errorf("Could not decode user payload: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{"id": expectedID.String()})
+	}))
+	defer server.Close()
+
+	admin, err := newSupabaseAuthAdmin(server.URL+"/auth/v1", "fixture-key", "test", server.Client())
+	if err != nil {
+		t.Fatal("could not configure isolated Auth adapter")
+	}
+	if _, err := admin.CreateUserWithEmail(context.Background(), "athlete@example.test", "+15555550101", "fixture-password"); err != nil {
+		t.Fatal("email identity creation failed")
+	}
+	if received["email"] != "athlete@example.test" || received["email_confirm"] != true {
+		t.Fatalf("email identity payload is incomplete: keys=%v", sortedPayloadKeys(received))
+	}
+	if _, hasPhone := received["phone"]; hasPhone {
+		t.Fatalf("email identity payload must omit the contact phone: keys=%v", sortedPayloadKeys(received))
+	}
+}
+
+func sortedPayloadKeys(payload map[string]any) []string {
+	keys := make([]string, 0, len(payload))
+	for key := range payload {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 func TestProviders_MissingConfigFallback(t *testing.T) {

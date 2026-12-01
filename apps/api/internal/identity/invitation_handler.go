@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/mail"
 	"strings"
 	"time"
 
@@ -24,25 +25,82 @@ import (
 )
 
 type createInvitationRequest struct {
-	FullName                  string    `json:"full_name,omitempty"`
-	DisplayName               string    `json:"display_name,omitempty"`
-	PhoneE164                 string    `json:"phone_e164"`
-	Email                     string    `json:"email"`
-	BirthDate                 string    `json:"birth_date"`
-	Locality                  string    `json:"locality"`
-	TeamID                    uuid.UUID `json:"team_id"`
-	FootballPosition          string    `json:"football_position"`
-	EnrollmentDeliveryChannel string    `json:"enrollment_delivery_channel"`
+	FullName                  string                `json:"full_name,omitempty"`
+	DisplayName               string                `json:"display_name,omitempty"`
+	PhoneE164                 string                `json:"phone_e164"`
+	Email                     string                `json:"email"`
+	BirthDate                 string                `json:"birth_date"`
+	Locality                  string                `json:"locality"`
+	TeamID                    uuid.UUID             `json:"team_id"`
+	FootballPosition          string                `json:"football_position"`
+	EnrollmentDeliveryChannel string                `json:"enrollment_delivery_channel"`
+	Guardians                 []guardianLinkRequest `json:"guardians,omitempty"`
+}
+
+type guardianLinkRequest struct {
+	ExistingProfileID  string `json:"existing_profile_id,omitempty"`
+	FullName           string `json:"full_name,omitempty"`
+	Email              string `json:"email,omitempty"`
+	RelationshipLabel  string `json:"relationship_label"`
+	IsLegalGuardian    bool   `json:"is_legal_guardian"`
+	HasFinancialAccess bool   `json:"has_financial_access"`
+}
+
+func validateGuardianLinkRequests(guardians []guardianLinkRequest) error {
+	keys := make(map[string]struct{}, len(guardians))
+	for _, guardian := range guardians {
+		existing := strings.TrimSpace(guardian.ExistingProfileID)
+		name := strings.TrimSpace(guardian.FullName)
+		email := strings.ToLower(strings.TrimSpace(guardian.Email))
+		hasNewData := name != "" || email != ""
+		newGuardian := name != "" && email != ""
+		if relationship := strings.TrimSpace(guardian.RelationshipLabel); relationship == "" || len(relationship) > 80 {
+			return errors.New("guardian relationship is required")
+		}
+		if (existing == "" && !newGuardian) || (existing != "" && hasNewData) {
+			return errors.New("guardian must select an existing account or provide a new name and email")
+		}
+		if existing != "" {
+			profileID, err := uuid.Parse(existing)
+			if err != nil {
+				return errors.New("invalid existing guardian profile")
+			}
+			key := "profile:" + profileID.String()
+			if _, duplicate := keys[key]; duplicate {
+				return errors.New("duplicate guardian profile")
+			}
+			keys[key] = struct{}{}
+			continue
+		}
+		parsed, err := mail.ParseAddress(email)
+		if err != nil || parsed.Address != email || len(email) > 254 {
+			return errors.New("new guardian requires a valid email address")
+		}
+		key := "email:" + email
+		if _, duplicate := keys[key]; duplicate {
+			return errors.New("duplicate guardian email")
+		}
+		keys[key] = struct{}{}
+	}
+	return nil
+}
+
+type guardianInvitationResult struct {
+	ProfileID        uuid.UUID `json:"profile_id"`
+	InvitationID     uuid.UUID `json:"invitation_id,omitempty"`
+	AccessIdentifier string    `json:"access_identifier,omitempty"`
+	Status           string    `json:"status"`
 }
 
 type athleteInvitationResponse struct {
-	InvitationID     uuid.UUID `json:"invitation_id"`
-	ProfileID        uuid.UUID `json:"profile_id"`
-	EnrollmentNumber string    `json:"enrollment_number,omitempty"`
-	Status           string    `json:"status"`
-	ExpiresAt        time.Time `json:"expires_at"`
-	DeliveryChannel  string    `json:"delivery_channel"`
-	DeliveryStatus   string    `json:"delivery_status"`
+	InvitationID     uuid.UUID                  `json:"invitation_id"`
+	ProfileID        uuid.UUID                  `json:"profile_id"`
+	EnrollmentNumber string                     `json:"enrollment_number,omitempty"`
+	Status           string                     `json:"status"`
+	ExpiresAt        time.Time                  `json:"expires_at"`
+	DeliveryChannel  string                     `json:"delivery_channel"`
+	DeliveryStatus   string                     `json:"delivery_status"`
+	Guardians        []guardianInvitationResult `json:"guardians,omitempty"`
 }
 
 type invitationHandler struct {
@@ -90,6 +148,8 @@ func fingerprintRequest(req createInvitationRequest) string {
 	h.Write([]byte(req.TeamID.String()))
 	h.Write([]byte(req.FootballPosition))
 	h.Write([]byte(req.EnrollmentDeliveryChannel))
+	guardianBytes, _ := json.Marshal(req.Guardians)
+	h.Write(guardianBytes)
 	return hex.EncodeToString(h.Sum(nil))
 }
 
@@ -222,6 +282,21 @@ func (h *invitationHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	birthDate, _ := time.Parse(time.DateOnly, req.BirthDate)
+	if isUnderFifteen(birthDate, h.clock()) && len(req.Guardians) == 0 {
+		writeJSON(w, http.StatusUnprocessableEntity, errorResponse{Error: errorDetail{
+			Code: "guardian_required", Message: "athletes under 15 require at least one authorized guardian", RequestID: reqID,
+		}})
+		return
+	}
+	if len(req.Guardians) > 4 {
+		writeJSON(w, http.StatusUnprocessableEntity, errorResponse{Error: errorDetail{Code: "validation_failed", Message: "at most four guardian links may be created in one request", RequestID: reqID}})
+		return
+	}
+	if err := validateGuardianLinkRequests(req.Guardians); err != nil {
+		writeJSON(w, http.StatusUnprocessableEntity, errorResponse{Error: errorDetail{Code: "validation_failed", Message: "guardian links must use distinct valid accounts or unique emails and include a relationship", RequestID: reqID}})
+		return
+	}
 
 	dbIdentity := database.AuthenticatedContext{
 		SubjectID: pgtype.UUID{Bytes: authenticated.SubjectID, Valid: true},
@@ -289,6 +364,38 @@ func (h *invitationHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if response.DeliveryChannel == "manual" {
 				response.EnrollmentNumber = enrollmentNumber
 			}
+			rows, err := tx.Query(ctx, `select gp.profile_id,gi.id,gp.access_identifier,m.status from app.guardian_athlete_links l join app.guardian_profiles gp on gp.organization_id=l.organization_id and gp.id=l.guardian_profile_id join app.organization_memberships m on m.organization_id=gp.organization_id and m.profile_id=gp.profile_id left join app.guardian_invitations gi on gi.organization_id=gp.organization_id and gi.guardian_profile_id=gp.id and gi.status='pending' where l.organization_id=$1 and l.athlete_profile_id=$2 and l.status='active' order by gp.profile_id`, organizationID, response.ProfileID)
+			if err != nil {
+				internalErr = err
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var item guardianInvitationResult
+				var invitationID *uuid.UUID
+				var accessIdentifier *string
+				var membershipStatus string
+				if err := rows.Scan(&item.ProfileID, &invitationID, &accessIdentifier, &membershipStatus); err != nil {
+					internalErr = err
+					return err
+				}
+				if membershipStatus == "active" {
+					item.Status = "active"
+				} else {
+					item.Status = "pending_activation"
+				}
+				if invitationID != nil {
+					item.InvitationID = *invitationID
+				}
+				if accessIdentifier != nil {
+					item.AccessIdentifier = *accessIdentifier
+				}
+				response.Guardians = append(response.Guardians, item)
+			}
+			if err := rows.Err(); err != nil {
+				internalErr = err
+				return err
+			}
 			return nil
 		}
 
@@ -317,7 +424,7 @@ func (h *invitationHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 
 			var existsInLogin bool
-			if err := tx.QueryRow(ctx, `SELECT set_config('sysap.login_flow', 'true', true) IS NOT NULL AND EXISTS (SELECT 1 FROM app.login_enrollments WHERE enrollment_number = $1)`, enrollmentNumber).Scan(&existsInLogin); err != nil {
+			if err := tx.QueryRow(ctx, `SELECT set_config('sysap.login_flow', 'true', true) IS NOT NULL AND (EXISTS (SELECT 1 FROM app.login_enrollments WHERE enrollment_number = $1) OR EXISTS (SELECT 1 FROM app.guardian_profiles WHERE access_identifier = $1))`, enrollmentNumber).Scan(&existsInLogin); err != nil {
 				_, _ = tx.Exec(ctx, "ROLLBACK TO SAVEPOINT sp_athlete_enrollment")
 				_, _ = tx.Exec(ctx, "RELEASE SAVEPOINT sp_athlete_enrollment")
 				internalErr = err
@@ -385,6 +492,86 @@ func (h *invitationHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if _, err := tx.Exec(ctx, `insert into app.training_group_athletes (organization_id, training_group_id, athlete_profile_id) values ($1,$2,$3)`, organizationID, req.TeamID, profileID); err != nil {
 			internalErr = err
 			return err
+		}
+		if len(req.Guardians) > 0 {
+			if _, err := tx.Exec(ctx, `set local sysap.guardian_invitation_flow = 'true'`); err != nil {
+				internalErr = err
+				return err
+			}
+			response.Guardians = make([]guardianInvitationResult, 0, len(req.Guardians))
+			for _, guardian := range req.Guardians {
+				var guardianRecordID uuid.UUID
+				var result guardianInvitationResult
+				if guardian.ExistingProfileID != "" {
+					existingProfileID, _ := uuid.Parse(guardian.ExistingProfileID)
+					if err := tx.QueryRow(ctx, `select gp.id, gp.profile_id from app.guardian_profiles gp join app.organization_memberships m on m.organization_id=gp.organization_id and m.profile_id=gp.profile_id where gp.organization_id=$1 and gp.profile_id=$2 and m.role='guardian' and m.status='active'`, organizationID, existingProfileID).Scan(&guardianRecordID, &result.ProfileID); err != nil {
+						conflictErr = errors.New("data_conflict")
+						return conflictErr
+					}
+					result.Status = "active"
+				} else {
+					var duplicate bool
+					guardianEmail := strings.ToLower(strings.TrimSpace(guardian.Email))
+					if err := tx.QueryRow(ctx, `select exists(select 1 from app.guardian_profiles where lower(email)=lower($1))`, guardianEmail).Scan(&duplicate); err != nil {
+						internalErr = err
+						return err
+					}
+					if duplicate {
+						conflictErr = errors.New("data_conflict")
+						return conflictErr
+					}
+					guardianProfileID := uuid.New()
+					accessIdentifier := ""
+					for attempt := 0; attempt < 5; attempt++ {
+						candidate, genErr := h.enrollGen.Generate()
+						if genErr != nil {
+							internalErr = genErr
+							return genErr
+						}
+						var collision bool
+						if err := tx.QueryRow(ctx, `select exists(select 1 from app.login_enrollments where enrollment_number=$1) or exists(select 1 from app.guardian_profiles where access_identifier=$1)`, candidate).Scan(&collision); err != nil {
+							internalErr = err
+							return err
+						}
+						if !collision {
+							accessIdentifier = candidate
+							break
+						}
+					}
+					if accessIdentifier == "" {
+						internalErr = errors.New("guardian access identifier generation exhausted")
+						return internalErr
+					}
+					if _, err := tx.Exec(ctx, `insert into app.profiles(id,full_name) values($1,$2)`, guardianProfileID, strings.TrimSpace(guardian.FullName)); err != nil {
+						internalErr = err
+						return err
+					}
+					if _, err := tx.Exec(ctx, `insert into app.organization_memberships(organization_id,profile_id,role,status) values($1,$2,'guardian','pending_activation')`, organizationID, guardianProfileID); err != nil {
+						internalErr = err
+						return err
+					}
+					if err := tx.QueryRow(ctx, `insert into app.guardian_profiles(organization_id,profile_id,access_identifier,email) values($1,$2,$3,$4) returning id`, organizationID, guardianProfileID, accessIdentifier, guardianEmail).Scan(&guardianRecordID); err != nil {
+						var pgErr *pgconn.PgError
+						if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+							conflictErr = errors.New("data_conflict")
+							return err
+						}
+						internalErr = err
+						return err
+					}
+					invitationID := uuid.New()
+					if _, err := tx.Exec(ctx, `insert into app.guardian_invitations(id,organization_id,guardian_profile_id,invited_by_profile_id,expires_at) values($1,$2,$3,$4,$5)`, invitationID, organizationID, guardianRecordID, membership.ProfileID, now.Add(7*24*time.Hour)); err != nil {
+						internalErr = err
+						return err
+					}
+					result = guardianInvitationResult{ProfileID: guardianProfileID, InvitationID: invitationID, AccessIdentifier: accessIdentifier, Status: "pending_activation"}
+				}
+				if _, err := tx.Exec(ctx, `insert into app.guardian_athlete_links(organization_id,guardian_profile_id,athlete_profile_id,relationship_label,is_legal_guardian,has_financial_access,status,authorized_by_profile_id) values($1,$2,$3,$4,$5,$6,'active',$7)`, organizationID, guardianRecordID, profileID, strings.TrimSpace(guardian.RelationshipLabel), guardian.IsLegalGuardian, guardian.HasFinancialAccess, membership.ProfileID); err != nil {
+					internalErr = err
+					return err
+				}
+				response.Guardians = append(response.Guardians, result)
+			}
 		}
 
 		destination = req.PhoneE164

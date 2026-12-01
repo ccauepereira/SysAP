@@ -1,0 +1,40 @@
+.root {
+  display: grid;
+  gap: 0.75rem;
+  width: 100%;
+}
+
+.form {
+  display: grid;
+  gap: 0.75rem;
+  width: min(100%, 32rem);
+  padding: 1rem;
+  border: 1px solid var(--sysap-color-border, #343b42);
+  border-radius: 0.75rem;
+  background: var(--sysap-color-surface, #161b22);
+}
+
+.form label {
+  display: grid;
+  gap: 0.4rem;
+}
+
+.form input {
+  box-sizing: border-box;
+  min-height: 48px;
+  width: 100%;
+  padding: 0.75rem;
+  border: 1px solid var(--sysap-color-border, #343b42);
+  border-radius: 0.5rem;
+  background: var(--sysap-color-background, #0b0e11);
+  color: var(--sysap-color-text, #f0f6fc);
+}
+
+.form input:focus-visible,
+.root button:focus-visible {
+  outline: 2px solid var(--sysap-color-accent, #d4ae29);
+  outline-offset: 2px;
+}
+
+.success { color: #52d6a5; }
+.error { color: #ff6b75; }

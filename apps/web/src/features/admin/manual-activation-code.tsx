@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import { authStyles as styles } from "@/features/auth/auth-shell";
+import formStyles from "./athlete-invitation-form.module.css";
 
 export function ManualActivationCode({ invitationId }: { readonly invitationId: string }) {
   const [value, setValue] = useState<{ enrollment: string; code: string; expiresAt: string } | null>(null);
@@ -49,5 +50,5 @@ export function ManualActivationCode({ invitationId }: { readonly invitationId: 
     } catch { showUnconfirmed(); }
     finally { inFlight.current = false; setLoading(false); }
   }
-  return <div><button className={styles.secondary} disabled={loading} onClick={issue} type="button">{loading ? "Gerando…" : "Gerar código de ativação manual"}</button>{error ? <p role="alert">{error}</p> : null}{value ? <div role="status"><p>Matrícula: {value.enrollment}</p><p>Código temporário: {value.code}</p><p>Válido até: {new Date(value.expiresAt).toLocaleString("pt-BR", { timeZone: "America/Fortaleza" })}</p><p>Entregue a matrícula e o código ao aluno por um canal seguro. Um novo código invalida o anterior.</p></div> : null}</div>;
+  return <div className={formStyles.activationCode}><button className={`${styles.secondary} ${formStyles.codeButton}`} disabled={loading} onClick={issue} type="button">{loading ? "Gerando…" : "Gerar código de ativação manual"}</button>{error ? <p className={formStyles.codeError} role="alert">{error}</p> : null}{value ? <div className={formStyles.codeResult} role="status"><p>Matrícula: {value.enrollment}</p><p>Código temporário: {value.code}</p><p>Válido até: {new Date(value.expiresAt).toLocaleString("pt-BR", { timeZone: "America/Fortaleza" })}</p><p>Entregue a matrícula e o código ao aluno por um canal seguro. Um novo código invalida o anterior.</p></div> : null}</div>;
 }

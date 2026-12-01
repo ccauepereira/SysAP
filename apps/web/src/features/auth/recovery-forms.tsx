@@ -84,14 +84,14 @@ function validatePasswordPolicy(password: string, confirmation: string): string 
   return null;
 }
 
-export function RecoveryPasswordForm() {
+export function RecoveryPasswordForm({ successHref = "/recuperar-acesso/concluida" }: { successHref?: string }) {
   const router = useRouter(); const [error, setError] = useState(""); const [loading, setLoading] = useState(false);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); const data = new FormData(event.currentTarget); const password = String(data.get("new_password") ?? ""); const confirmation = String(data.get("password_confirmation") ?? "");
     const policyError = validatePasswordPolicy(password, confirmation);
     if (policyError) { setError(policyError); return; }
     setLoading(true); setError("");
-    try { const response = await fetch("/api/auth/password-recovery/complete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password, password_confirmation: confirmation }) }); if (!response.ok) { setError(messageFor(response.status)); return; } sessionStorage.removeItem("sysap-recovery-enrollment"); router.push("/recuperar-acesso/concluida"); } catch { setError("Não foi possível concluir agora. Tente novamente."); } finally { setLoading(false); }
+    try { const response = await fetch("/api/auth/password-recovery/complete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password, password_confirmation: confirmation }) }); if (!response.ok) { setError(messageFor(response.status)); return; } sessionStorage.removeItem("sysap-recovery-enrollment"); router.push(successHref); } catch { setError("Não foi possível concluir agora. Tente novamente."); } finally { setLoading(false); }
   }
   return <form className={styles.form} noValidate onSubmit={submit}><p className={styles.timer}>Mínimo de 15 caracteres, 4 números e 2 símbolos especiais (ex.: !@).</p><PasswordField autoComplete="new-password" id="recovery-password" label="Nova senha" name="new_password" placeholder="Crie uma senha segura" showStrength /><PasswordField autoComplete="new-password" id="recovery-confirmation" label="Confirmar nova senha" name="password_confirmation" placeholder="Digite novamente" />{error ? <p className={styles.formError} role="alert">{error}</p> : null}<button className={styles.primary} disabled={loading} type="submit">{loading ? "Concluindo…" : <>Redefinir senha <ArrowRight size={18} /></>}</button></form>;
 }

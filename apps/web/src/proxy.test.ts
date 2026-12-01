@@ -22,7 +22,7 @@ describe("optimistic protected-route proxy", () => {
     expect(proxy(request("/api/auth/login")).status).toBe(200);
     expect(proxy(request("/demonstracao")).status).toBe(404);
   });
-  it.each(["/", "/admin/atletas/novo", "/atleta", "/atletas", "/treinos/hoje", "/financeiro", "/alertas"]) (
+  it.each(["/", "/admin/atletas/novo", "/atleta", "/atletas", "/treinos/hoje", "/financeiro", "/alertas", "/responsavel"]) (
     "redirects %s without an access cookie",
     (path) => {
       const response = proxy(request(path));
@@ -30,6 +30,11 @@ describe("optimistic protected-route proxy", () => {
       expect(response.headers.get("location")).toBe("http://localhost:3000/login");
     },
   );
+
+  it("keeps guardian activation public while protecting the guardian portal", () => {
+    expect(proxy(request("/responsavel/ativar")).status).toBe(200);
+    expect(proxy(request("/responsavel")).status).toBe(307);
+  });
 
   it("allows the server-side session guard to validate a present cookie", () => {
     const response = proxy(request("/", "sysap-access=header.payload.signature"));

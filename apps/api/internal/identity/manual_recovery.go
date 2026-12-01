@@ -18,9 +18,9 @@ import (
 	"github.com/ccauepereira/SysAP/apps/api/internal/platform/tenant"
 )
 
-// Manual (in-person) password recovery. An owner verifies the athlete's
-// identity outside the system and issues a short-lived code; the athlete then
-// exchanges enrollment number + code for the same opaque proof used by the
+// Manual (in-person) password recovery. An owner verifies the account holder's
+// identity outside the system and issues a short-lived code; the account holder
+// exchanges their identifier + code for the same opaque proof used by the
 // provider flow, and completes through /v1/auth/password-recovery/complete.
 const (
 	manualRecoveryCodeLifetime = 15 * time.Minute
@@ -71,7 +71,13 @@ func (h *recoveryHandler) issueManualRecovery(w http.ResponseWriter, r *http.Req
 		writeRecoveryValidationFailed(w, r)
 		return
 	}
-	targetProfileID, err := uuid.Parse(r.PathValue("athlete_profile_id"))
+	targetProfileText := r.PathValue("athlete_profile_id")
+	targetRole := "athlete"
+	if guardianProfileID := r.PathValue("guardian_profile_id"); guardianProfileID != "" {
+		targetProfileText = guardianProfileID
+		targetRole = "guardian"
+	}
+	targetProfileID, err := uuid.Parse(targetProfileText)
 	if err != nil {
 		writeRecoveryValidationFailed(w, r)
 		return
@@ -97,14 +103,17 @@ func (h *recoveryHandler) issueManualRecovery(w http.ResponseWriter, r *http.Req
 			select enrollment.enrollment_number
 			from app.login_enrollments enrollment
 			join app.profiles profile on profile.id = enrollment.profile_id
-			join app.athlete_profiles athlete on athlete.id = enrollment.profile_id and athlete.organization_id = enrollment.organization_id
 			join app.organization_memberships membership
 			  on membership.profile_id = enrollment.profile_id and membership.organization_id = enrollment.organization_id
+			left join app.athlete_profiles athlete
+			  on athlete.id = enrollment.profile_id and athlete.organization_id = enrollment.organization_id
+			left join app.guardian_profiles guardian
+			  on guardian.profile_id = enrollment.profile_id and guardian.organization_id = enrollment.organization_id
 			where enrollment.profile_id = $1 and enrollment.organization_id = $2
-			  and membership.role = 'athlete' and membership.status = 'active'
-			  and athlete.status = 'activated'
-			  and profile.auth_user_id is not null and profile.suspended_at is null`,
-			targetProfileID, organizationID).Scan(&response.EnrollmentNumber)
+			  and membership.role = $3 and membership.status = 'active'
+			  and profile.auth_user_id is not null and profile.suspended_at is null
+			  and (($3 = 'athlete' and athlete.status = 'activated') or ($3 = 'guardian' and guardian.id is not null))`,
+			targetProfileID, organizationID, targetRole).Scan(&response.EnrollmentNumber)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errManualRecoveryNotTarget
 		}
@@ -175,7 +184,7 @@ func (h *recoveryHandler) issueManualRecovery(w http.ResponseWriter, r *http.Req
 		case errors.Is(err, authorization.ErrUnauthorized), errors.Is(err, errInvitationForbidden), errors.Is(err, errMFARequired):
 			writeJSON(w, http.StatusForbidden, errorResponse{Error: errorDetail{Code: "access_denied", Message: "access denied", RequestID: httpserver.RequestIDFromContext(ctx)}})
 		case errors.Is(err, errManualRecoveryNotTarget):
-			writeJSON(w, http.StatusNotFound, errorResponse{Error: errorDetail{Code: "not_found", Message: "eligible athlete not found", RequestID: httpserver.RequestIDFromContext(ctx)}})
+			writeJSON(w, http.StatusNotFound, errorResponse{Error: errorDetail{Code: "not_found", Message: "eligible account not found", RequestID: httpserver.RequestIDFromContext(ctx)}})
 		case errors.Is(err, errManualRecoveryInFlight):
 			writeJSON(w, http.StatusConflict, errorResponse{Error: errorDetail{Code: "resource_conflict", Message: "recovery completion in progress", RequestID: httpserver.RequestIDFromContext(ctx)}})
 		default:
@@ -221,7 +230,8 @@ func (h *recoveryHandler) verifyManualRecovery(w http.ResponseWriter, r *http.Re
 			  and challenge.proof_digest is null and challenge.completing_at is null
 			  and challenge.expires_at > $2 and challenge.attempt_count < $3
 			  and profile.auth_user_id is not null and profile.suspended_at is null
-			  and organization.status = 'active' and membership.status = 'active' and membership.role = 'athlete'
+			  and organization.status = 'active' and membership.status = 'active'
+			  and membership.role in ('athlete', 'guardian')
 			for update of challenge`, request.EnrollmentNumber, now, manualRecoveryMaxAttempts).Scan(&challengeID, &profileID, &codeDigest)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil

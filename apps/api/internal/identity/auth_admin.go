@@ -23,6 +23,17 @@ const (
 )
 
 var errAuthUnavailable = errors.New("auth admin unavailable")
+var errAuthIdentityConflict = errors.New("auth identity already exists")
+var errAuthWeakPassword = errors.New("auth password rejected")
+
+type authProviderFailure struct {
+	status int
+	code   string
+}
+
+func (e *authProviderFailure) Error() string { return "auth provider rejected request" }
+
+func (e *authProviderFailure) Unwrap() error { return errAuthUnavailable }
 
 type SupabaseAuthAdmin interface {
 	CreateUser(ctx context.Context, phone, password string) (uuid.UUID, error)
@@ -290,27 +301,31 @@ func (s *supabaseAuthAdmin) CreateUser(ctx context.Context, phone, password stri
 	var response struct {
 		ID uuid.UUID `json:"id"`
 	}
-	if err := s.doJSON(ctx, http.MethodPost, authAdminEndpoint, bytes.NewReader(payload), &response); err != nil || response.ID == uuid.Nil {
+	if err := s.doJSON(ctx, http.MethodPost, authAdminEndpoint, bytes.NewReader(payload), &response); err != nil {
+		return uuid.Nil, preserveAuthProviderFailure(err)
+	}
+	if response.ID == uuid.Nil {
 		return uuid.Nil, errAuthUnavailable
 	}
 	return response.ID, nil
 }
 
-func (s *supabaseAuthAdmin) CreateUserWithEmail(ctx context.Context, email, phone, password string) (uuid.UUID, error) {
+func (s *supabaseAuthAdmin) CreateUserWithEmail(ctx context.Context, email, _ string, password string) (uuid.UUID, error) {
 	payload, err := json.Marshal(struct {
 		Email        string `json:"email"`
-		Phone        string `json:"phone"`
 		Password     string `json:"password"`
 		EmailConfirm bool   `json:"email_confirm"`
-		PhoneConfirm bool   `json:"phone_confirm"`
-	}{Email: email, Phone: phone, Password: password, EmailConfirm: true, PhoneConfirm: true})
+	}{Email: email, Password: password, EmailConfirm: true})
 	if err != nil {
 		return uuid.Nil, errAuthUnavailable
 	}
 	var response struct {
 		ID uuid.UUID `json:"id"`
 	}
-	if err := s.doJSON(ctx, http.MethodPost, authAdminEndpoint, bytes.NewReader(payload), &response); err != nil || response.ID == uuid.Nil {
+	if err := s.doJSON(ctx, http.MethodPost, authAdminEndpoint, bytes.NewReader(payload), &response); err != nil {
+		return uuid.Nil, preserveAuthProviderFailure(err)
+	}
+	if response.ID == uuid.Nil {
 		return uuid.Nil, errAuthUnavailable
 	}
 	return response.ID, nil
@@ -338,7 +353,31 @@ func (s *supabaseAuthAdmin) doJSON(ctx context.Context, method, path string, bod
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return errAuthUnavailable
+		body, err := readBounded(resp.Body)
+		if err != nil {
+			return errAuthUnavailable
+		}
+		var providerError struct {
+			Code      json.RawMessage `json:"code"`
+			ErrorCode json.RawMessage `json:"error_code"`
+		}
+		if json.Unmarshal(body, &providerError) == nil {
+			codes := []string{stringField(providerError.Code), stringField(providerError.ErrorCode)}
+			safeCode := "unclassified"
+			for _, code := range codes {
+				switch code {
+				case "email_exists", "phone_exists", "user_already_exists":
+					return errAuthIdentityConflict
+				case "weak_password":
+					return errAuthWeakPassword
+				}
+				if safeCode == "unclassified" && safeAuthProviderCode(code) != "unclassified" {
+					safeCode = safeAuthProviderCode(code)
+				}
+			}
+			return &authProviderFailure{status: resp.StatusCode, code: safeCode}
+		}
+		return &authProviderFailure{status: resp.StatusCode, code: "unclassified"}
 	}
 	if target == nil {
 		return discardBounded(resp.Body)
@@ -355,6 +394,36 @@ func (s *supabaseAuthAdmin) doJSON(ctx context.Context, method, path string, bod
 		return errAuthUnavailable
 	}
 	return nil
+}
+
+func stringField(raw json.RawMessage) string {
+	var value string
+	if len(raw) == 0 || json.Unmarshal(raw, &value) != nil {
+		return ""
+	}
+	return value
+}
+
+func preserveAuthProviderFailure(err error) error {
+	if errors.Is(err, errAuthIdentityConflict) || errors.Is(err, errAuthWeakPassword) {
+		return err
+	}
+	var providerFailure *authProviderFailure
+	if errors.As(err, &providerFailure) {
+		return providerFailure
+	}
+	return errAuthUnavailable
+}
+
+func safeAuthProviderCode(code string) string {
+	switch code {
+	case "email_exists", "phone_exists", "user_already_exists", "weak_password",
+		"validation_failed", "unexpected_failure", "unexpected_error",
+		"signup_disabled", "provider_disabled", "over_request_rate_limit":
+		return code
+	default:
+		return "unclassified"
+	}
 }
 
 func readBounded(reader io.Reader) ([]byte, error) {

@@ -330,6 +330,7 @@ func (h *activationHandler) complete(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var authID uuid.UUID
+	var providerFailure error
 	e := h.db.WithTransaction(r.Context(), func(tx pgx.Tx) error {
 		now := h.now().UTC()
 		_, _ = tx.Exec(r.Context(), `set local sysap.activation_flow = 'true'`)
@@ -387,6 +388,13 @@ func (h *activationHandler) complete(w http.ResponseWriter, r *http.Request) {
 			authID, err = h.admin.CreateUser(r.Context(), phone, q.Password)
 		}
 		if err != nil {
+			if errors.Is(err, errAuthIdentityConflict) {
+				return errAuthIdentityConflict
+			}
+			if errors.Is(err, errAuthWeakPassword) {
+				return errAuthWeakPassword
+			}
+			providerFailure = err
 			return errors.New("auth_failed")
 		}
 
@@ -442,8 +450,32 @@ func (h *activationHandler) complete(w http.ResponseWriter, r *http.Request) {
 			h.fail(w, r)
 			return
 		}
+		if errors.Is(e, errAuthWeakPassword) {
+			writeJSON(w, http.StatusUnprocessableEntity, errorResponse{Error: errorDetail{
+				Code:      "password_policy_mismatch",
+				Message:   "password does not meet identity provider requirements",
+				RequestID: httpserver.RequestIDFromContext(r.Context()),
+			}})
+			return
+		}
 		if e.Error() == "auth_failed" {
+			attrs := []slog.Attr{slog.String("request_id", httpserver.RequestIDFromContext(r.Context()))}
+			var authFailure *authProviderFailure
+			if errors.As(providerFailure, &authFailure) {
+				attrs = append(attrs, slog.Int("provider_status", authFailure.status), slog.String("provider_code", authFailure.code))
+			} else {
+				attrs = append(attrs, slog.String("provider_code", "unclassified"))
+			}
+			h.safeLogger().LogAttrs(r.Context(), slog.LevelError, "activation_auth_provider_failure", attrs...)
 			h.unavailable(w, r)
+			return
+		}
+		if errors.Is(e, errAuthIdentityConflict) {
+			writeJSON(w, http.StatusConflict, errorResponse{Error: errorDetail{
+				Code:      "resource_conflict",
+				Message:   "Activation could not be completed with the submitted details",
+				RequestID: httpserver.RequestIDFromContext(r.Context()),
+			}})
 			return
 		}
 		writeJSON(w, http.StatusConflict, errorResponse{

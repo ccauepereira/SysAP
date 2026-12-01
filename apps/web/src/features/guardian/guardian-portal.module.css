@@ -1,0 +1,22 @@
+.portal { width: min(100%, 1100px); margin-inline: auto; padding: clamp(1rem, 4vw, 2.5rem); padding-bottom: calc(2rem + env(safe-area-inset-bottom)); color: var(--sysap-color-text, #f0f4fa); }
+.header { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; margin-bottom: 2rem; }
+.header h1 { margin: .35rem 0; font-size: clamp(1.8rem, 5vw, 2.6rem); }
+.header p { color: var(--sysap-color-text-muted, #a6afb9); }
+.eyebrow { color: var(--sysap-color-brand, #d4ae29) !important; font-size: .75rem; letter-spacing: .14em; }
+.panel, .profile, .group, .unavailable { border: 1px solid var(--sysap-color-border, #30363d); border-radius: 1rem; background: var(--sysap-color-surface, #161b22); padding: 1.1rem; margin-block: 1rem; }
+.selector { display: grid; gap: .5rem; margin-block: 1rem 1.5rem; }
+.selector label, .enrollment span { color: var(--sysap-color-text-muted, #a6afb9); font-size: .85rem; }
+.selector select { min-height: 48px; width: 100%; border: 1px solid #505963; border-radius: .65rem; background: #0b0e11; color: inherit; padding: .7rem; font: inherit; }
+.profile { display: flex; justify-content: space-between; align-items: center; gap: 1rem; border-color: #806919; }
+.profile span { color: var(--sysap-color-text-muted, #a6afb9); font-size: .8rem; }
+.profile h2 { margin: .3rem 0; }
+.profile p { margin-bottom: 0; color: var(--sysap-color-text-muted, #a6afb9); }
+.enrollment { display: grid; gap: .4rem; text-align: right; }
+.section { margin-block: 1.75rem; }
+.section h2 { display: flex; align-items: center; gap: .6rem; font-size: 1.2rem; }
+.group h3 { margin-top: 0; }
+.group p { display: flex; align-items: center; gap: .45rem; color: var(--sysap-color-text-muted, #a6afb9); }
+.group ul { padding-left: 1.2rem; line-height: 1.9; }
+.unavailable { background: #202a33; }
+.unavailable p, .panel p { color: var(--sysap-color-text-muted, #a6afb9); line-height: 1.6; }
+@media (max-width: 600px) { .header { flex-direction: column; } .profile { align-items: flex-start; flex-direction: column; } .enrollment { text-align: left; } }

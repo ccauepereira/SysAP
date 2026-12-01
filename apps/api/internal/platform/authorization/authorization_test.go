@@ -38,6 +38,11 @@ func TestMatrixCapabilities(t *testing.T) {
 		{"athlete AAL1 blocked on read organization", authorization.RoleAthlete, authorization.AAL1, authorization.CapReadOrganization, authorization.ErrUnauthorized},
 		{"athlete AAL1 blocked on manage plan", authorization.RoleAthlete, authorization.AAL1, authorization.CapManagePlanFuture, authorization.ErrUnauthorized},
 		{"athlete AAL2 blocked on manage role", authorization.RoleAthlete, authorization.AAL2, authorization.CapManageRoleStatus, authorization.ErrUnauthorized},
+		{"guardian AAL1 can read own data", authorization.RoleGuardian, authorization.AAL1, authorization.CapReadOwnData, nil},
+		{"guardian AAL1 can request linked athlete read", authorization.RoleGuardian, authorization.AAL1, authorization.CapReadAthlete, nil},
+		{"guardian cannot read organization", authorization.RoleGuardian, authorization.AAL1, authorization.CapReadOrganization, authorization.ErrUnauthorized},
+		{"guardian cannot manage plan", authorization.RoleGuardian, authorization.AAL2, authorization.CapManagePlanFuture, authorization.ErrUnauthorized},
+		{"guardian cannot manage roles", authorization.RoleGuardian, authorization.AAL2, authorization.CapManageRoleStatus, authorization.ErrUnauthorized},
 
 		// Unknown role
 		{"unknown role fails closed", authorization.Role("hacker"), authorization.AAL1, authorization.CapReadOwnData, authorization.ErrUnknownRole},

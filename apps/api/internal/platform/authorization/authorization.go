@@ -11,9 +11,10 @@ import (
 type Role string
 
 const (
-	RoleOwner   Role = "owner"
-	RoleTrainer Role = "trainer"
-	RoleAthlete Role = "athlete"
+	RoleOwner    Role = "owner"
+	RoleTrainer  Role = "trainer"
+	RoleAthlete  Role = "athlete"
+	RoleGuardian Role = "guardian"
 )
 
 type AAL string
@@ -52,6 +53,8 @@ func (m Matrix) Can(cap Capability) error {
 		return m.evaluateTrainer(cap)
 	case RoleAthlete:
 		return m.evaluateAthlete(cap)
+	case RoleGuardian:
+		return m.evaluateGuardian(cap)
 	default:
 		return ErrUnknownRole
 	}
@@ -87,6 +90,13 @@ func (m Matrix) evaluateAthlete(cap Capability) error {
 		if m.AAL == AAL1 || m.AAL == AAL2 {
 			return nil
 		}
+	}
+	return ErrUnauthorized
+}
+
+func (m Matrix) evaluateGuardian(cap Capability) error {
+	if (cap == CapReadOwnData || cap == CapReadAthlete) && (m.AAL == AAL1 || m.AAL == AAL2) {
+		return nil
 	}
 	return ErrUnauthorized
 }
@@ -211,6 +221,21 @@ func CanAccessAthlete(ctx context.Context, tx pgx.Tx, membership Membership, ath
 			  and athlete_id = $3
 			  and revoked_at is null
 		`, membership.OrganizationID, membership.ID, athleteID).Scan(&assigned)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrUnauthorized
+			}
+			return err
+		}
+		return nil
+
+	case RoleGuardian:
+		var linked int
+		err := tx.QueryRow(ctx, `
+			select 1 from app.guardian_athlete_links l
+			join app.guardian_profiles gp on gp.organization_id=l.organization_id and gp.id=l.guardian_profile_id
+			where l.organization_id=$1 and gp.profile_id=$2 and l.athlete_profile_id=$3 and l.status='active'
+		`, membership.OrganizationID, membership.ProfileID, athleteID).Scan(&linked)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrUnauthorized

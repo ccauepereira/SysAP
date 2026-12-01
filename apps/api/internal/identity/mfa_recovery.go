@@ -585,7 +585,7 @@ func newPasswordRecoveryHandler(pool *database.Pool, provider RecoveryProvider, 
 	return &recoveryHandler{database: pool, provider: provider, pepper: pepper, now: now}
 }
 func (h *recoveryHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.PathValue("athlete_profile_id") != "" {
+	if r.PathValue("athlete_profile_id") != "" || r.PathValue("guardian_profile_id") != "" {
 		h.issueManualRecovery(w, r)
 		return
 	}

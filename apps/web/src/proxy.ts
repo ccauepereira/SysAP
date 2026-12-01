@@ -13,7 +13,7 @@ export function proxy(request: NextRequest) {
   if (process.env.NODE_ENV === "development" && process.env.SYSAP_LOCAL_DEMO === "1" && request.nextUrl.pathname.startsWith("/api/")) {
     return new NextResponse(null, { status: 404 });
   }
-  const isProtectedPath = request.nextUrl.pathname === "/" || protectedPathPattern.test(request.nextUrl.pathname);
+  const isProtectedPath = request.nextUrl.pathname === "/" || request.nextUrl.pathname === "/responsavel" || protectedPathPattern.test(request.nextUrl.pathname);
   if (!isProtectedPath) return NextResponse.next();
 
   const accessCookie = accessCookieNames
@@ -30,7 +30,7 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/", "/admin/:path*", "/atleta/:path*", "/atletas/:path*", "/treinos/:path*", "/financeiro/:path*", "/alertas/:path*", "/api/:path*", "/demonstracao/:path*"],
+  matcher: ["/", "/admin/:path*", "/atleta/:path*", "/atletas/:path*", "/treinos/:path*", "/financeiro/:path*", "/alertas/:path*", "/responsavel", "/api/:path*", "/demonstracao/:path*"],
 };
 
 export default proxy;

@@ -4,6 +4,8 @@ import { AppShell } from "@/components/app-shell/app-shell";
 import { RealAthletes } from "@/features/product/real-pages";
 import { ManualActivationCode } from "@/features/admin/manual-activation-code";
 import { ManualRecoveryCode } from "@/features/admin/manual-recovery-code";
+import { InvitationContactCorrection } from "@/features/admin/invitation-contact-correction";
+import { AthleteRemovalAction } from "@/features/admin/athlete-removal-action";
 import { Card, Badge } from "@/features/product/product-ui";
 import { getAccessToken } from "@/lib/auth/cookies";
 import { requireSession } from "@/lib/auth/session";
@@ -104,6 +106,21 @@ export default async function Page() {
           <Link className="product-button product-button-secondary" href="/admin/turmas">
             Gerenciar turmas
           </Link>
+          {user.role === "owner" ? (
+            <Link className="product-button product-button-secondary" href="/admin/aniversariantes">
+              Aniversariantes
+            </Link>
+          ) : null}
+          {user.role === "owner" ? (
+            <Link className="product-button product-button-secondary" href="/admin/avisos">
+              Avisos gerais
+            </Link>
+          ) : null}
+          {user.role === "owner" ? (
+            <Link className="product-button product-button-secondary" href="/admin/evaluations">
+              Avaliações individuais
+            </Link>
+          ) : null}
         </div>
 
         {items === null ? (
@@ -158,10 +175,19 @@ export default async function Page() {
 
                 <div className="product-actions" style={{ marginTop: "0.75rem" }}>
                   {item.status === "pending_activation" ? (
-                    <ManualActivationCode invitationId={item.id} />
+                    <>
+                      <ManualActivationCode invitationId={item.id} />
+                      {user.role === "owner" ? <InvitationContactCorrection invitationId={item.id} /> : null}
+                    </>
                   ) : null}
                   {item.status === "activated" ? (
-                    <ManualRecoveryCode athleteId={item.athleteId} />
+                    <>
+                      {user.role === "owner" ? <Link className="product-button product-button-secondary" href={`/admin/atletas/${encodeURIComponent(item.athleteId)}`}>Editar cadastro e turma</Link> : null}
+                      <ManualRecoveryCode athleteId={item.athleteId} />
+                    </>
+                  ) : null}
+                  {user.role === "owner" && (item.status === "pending_activation" || item.status === "activated") ? (
+                    <AthleteRemovalAction athleteId={item.athleteId} name={item.name} enrollment={item.enrollment} />
                   ) : null}
                 </div>
               </Card>

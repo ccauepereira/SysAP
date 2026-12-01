@@ -18,6 +18,8 @@ node_modules/
 *.key
 id_rsa*
 id_ed25519*
+/secrets/
+/private/
 
 # Supabase local state and credentials
 **/.temp/
@@ -76,3 +78,19 @@ test-env.mjs
 docs/
 assets/brand/
 artur-performance-logo.png
+
+# Documentação e skills de agentes aprovadas para o projeto.
+!/docs/
+/docs/*
+!/docs/architecture.md
+!/docs/testing-policy.md
+
+!/.agents/skills/sysap-qa-engineer/
+/.agents/skills/sysap-qa-engineer/*
+!/.agents/skills/sysap-qa-engineer/SKILL.md
+!/.agents/skills/sysap-code-review/
+/.agents/skills/sysap-code-review/*
+!/.agents/skills/sysap-code-review/SKILL.md
+!/.agents/skills/sysap-frontend-qa/
+/.agents/skills/sysap-frontend-qa/*
+!/.agents/skills/sysap-frontend-qa/SKILL.md
