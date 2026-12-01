@@ -1,0 +1,66 @@
+name: Render image
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'infra/render/**'
+      - '.github/workflows/render-image.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'infra/render/**'
+      - '.github/workflows/render-image.yml'
+permissions:
+  contents: read
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Launcher tests
+        run: node --test infra/render/start.test.mjs
+      - name: Build image
+        run: docker build --file infra/render/Dockerfile --tag sysap-render:test .
+      - name: Reject missing production configuration
+        run: |
+          if docker run --rm sysap-render:test; then
+            echo 'Startup without configuration must fail' >&2
+            exit 1
+          fi
+      - name: Start both processes without external network
+        run: |
+          fake=$(printf '%040d' 0)
+          export SYSAP_SUPABASE_SERVICE_ROLE_KEY="$fake"
+          export SYSAP_OTP_PEPPER="$fake"
+          export SYSAP_LOGIN_RATE_LIMIT_SECRET="$fake"
+          export SYSAP_PASSWORD_RECOVERY_PEPPER="$fake"
+          export SYSAP_GUARDIAN_ACTIVATION_PEPPER="$fake"
+          docker run -d --name sysap-image-smoke --network none \
+            -e PORT=10000 -e SYSAP_WEB_ORIGIN=https://example.test \
+            -e SYSAP_DATABASE_URL=postgresql://127.0.0.1:1/synthetic \
+            -e SYSAP_AUTH_JWT_ISSUER=https://example.test/auth/v1 \
+            -e SYSAP_AUTH_JWT_AUDIENCE=authenticated \
+            -e SYSAP_AUTH_JWKS_URL=https://example.test/auth/v1/.well-known/jwks.json \
+            -e SYSAP_SUPABASE_AUTH_URL=https://example.test/auth/v1 \
+            -e SYSAP_SUPABASE_SERVICE_ROLE_KEY \
+            -e SYSAP_OTP_PEPPER \
+            -e SYSAP_LOGIN_RATE_LIMIT_SECRET \
+            -e SYSAP_PASSWORD_RECOVERY_PEPPER \
+            -e SYSAP_GUARDIAN_ACTIVATION_PEPPER \
+            sysap-render:test
+          trap 'docker rm -f sysap-image-smoke >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 30); do
+            if docker exec sysap-image-smoke node -e "fetch('http://127.0.0.1:10000/login').then(r => {if (!r.ok) process.exit(1)}).catch(() => process.exit(1))"; then
+              docker exec sysap-image-smoke node -e "fetch('http://127.0.0.1:8080/healthz').then(r => {if (!r.ok) process.exit(1)}).catch(() => process.exit(1))"
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs sysap-image-smoke
+          exit 1
