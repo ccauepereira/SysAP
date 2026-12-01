@@ -99,7 +99,7 @@ func TestMinorGuardianLinksSerializeConcurrentClosures(t *testing.T) {
 	// The SQL age calculation must match the API on the day before and the
 	// civil anniversary. The first remains a minor; the second is 15.
 	var sqlBefore, sqlOn bool
-	if err := admin.QueryRow(ctx, `select pg_catalog.age($1::timestamp,$2::timestamp)<interval '15 years', pg_catalog.age($1::timestamp,$3::timestamp)<interval '15 years'`, today, today.AddDate(-15, 0, 1), today.AddDate(-15, 0, 0)).Scan(&sqlBefore, &sqlOn); err != nil {
+	if err := admin.QueryRow(ctx, `select $2::date > ($1::date - interval '15 years')::date, $3::date > ($1::date - interval '15 years')::date`, today, today.AddDate(-15, 0, 1), today.AddDate(-15, 0, 0)).Scan(&sqlBefore, &sqlOn); err != nil {
 		t.Fatal(err)
 	}
 	if !sqlBefore || sqlOn {
