@@ -18,4 +18,4 @@ WORKDIR /app
 COPY --from=web-build --chown=node:node /src/ /app/
 COPY --from=api-build --chown=node:node /out/sysap-api /app/sysap-api
 USER node
-CMD ["node", "deploy/render/start.mjs"]
+CMD ["node", "infra/render/start.mjs"]
