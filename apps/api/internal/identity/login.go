@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"strings"
@@ -54,7 +55,7 @@ type ProviderSession struct {
 type unavailablePasswordIdentityProvider struct{}
 
 func (unavailablePasswordIdentityProvider) Authenticate(context.Context, uuid.UUID, string) (ProviderSession, error) {
-	return ProviderSession{}, errLoginDenied
+	return ProviderSession{}, passwordProviderError("configuration", "invalid_configuration", 0)
 }
 
 type unavailableSessionIdentityProvider struct{}
@@ -81,8 +82,17 @@ func NewLoginHandler(databasePool *database.Pool, pepper string) http.Handler {
 
 func (h *loginHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	request, ok := decodeLoginRequest(w, r)
-	if !ok || h.database == nil || len(h.pepper) < 32 || h.provider == nil {
+	if !ok {
 		h.writeInvalidCredentials(w, r)
+		return
+	}
+
+	if h.database == nil || len(h.pepper) < 32 || h.provider == nil {
+		h.writeUnavailable(w, r, "configuration", passwordProviderError("configuration", "invalid_configuration", 0))
+		return
+	}
+	if _, unavailable := h.provider.(unavailablePasswordIdentityProvider); unavailable {
+		h.writeUnavailable(w, r, "configuration", passwordProviderError("configuration", "invalid_configuration", 0))
 		return
 	}
 
@@ -93,15 +103,18 @@ func (h *loginHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	var response loginSuccessResponse
 	denied := false
+	stage := "database_begin"
 	err := h.database.WithTransaction(r.Context(), func(tx pgx.Tx) error {
 		if _, err := tx.Exec(r.Context(), "select set_config('sysap.login_flow', 'true', true)"); err != nil {
 			return err
 		}
 
+		stage = "rate_limit"
 		blocked, err := reserveLoginAttempt(r.Context(), tx, fingerprint, h.now().UTC())
 		if err != nil {
 			return err
 		}
+		stage = "identity_lookup"
 		identity, found, err := loadLoginIdentity(r.Context(), tx, identifier)
 		if err != nil {
 			return err
@@ -118,8 +131,12 @@ func (h *loginHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return nil
 		}
 
+		stage = "provider"
 		session, err := h.provider.Authenticate(r.Context(), identity.AuthUserID, request.Password)
-		if err != nil || session.SubjectID != identity.AuthUserID || session.SessionID == uuid.Nil || session.AAL != "aal1" || session.AccessToken == "" || session.RefreshToken == "" || session.ExpiresIn <= 0 {
+		if err != nil && !errors.Is(err, errLoginDenied) {
+			return err
+		}
+		if err != nil {
 			if auditErr := writeLoginAudit(r.Context(), tx, identity, true, "failure", "invalid_credentials", fingerprint); auditErr != nil {
 				return auditErr
 			}
@@ -127,6 +144,10 @@ func (h *loginHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return nil
 		}
 
+		if session.SubjectID != identity.AuthUserID || session.SessionID == uuid.Nil || session.AAL != "aal1" || session.AccessToken == "" || session.RefreshToken == "" || session.ExpiresIn <= 0 {
+			return passwordProviderError("token", "invalid_response", 0)
+		}
+		stage = "session_persistence"
 		if _, err := tx.Exec(r.Context(), `
 			update app.security_rate_limits
 			set window_started_at = $2, failure_count = 0, blocked_until = null, updated_at = $2
@@ -154,7 +175,11 @@ func (h *loginHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return nil
 	})
-	if err != nil || denied {
+	if err != nil {
+		h.writeUnavailable(w, r, stage, err)
+		return
+	}
+	if denied {
 		h.writeInvalidCredentials(w, r)
 		return
 	}
@@ -309,6 +334,16 @@ type loginSuccessResponse struct {
 	AccessToken    string    `json:"access_token"`
 	RefreshToken   string    `json:"refresh_token"`
 	ExpiresIn      int       `json:"expires_in"`
+}
+
+func (h *loginHandler) writeUnavailable(w http.ResponseWriter, r *http.Request, stage string, err error) {
+	reason, status := "database_operation_failed", 0
+	var failure *passwordProviderFailure
+	if errors.As(err, &failure) {
+		stage, reason, status = failure.stage, failure.reason, failure.status
+	}
+	slog.WarnContext(r.Context(), "login dependency unavailable", "request_id", httpserver.RequestIDFromContext(r.Context()), "stage", stage, "reason", reason, "provider_status", status)
+	writeJSON(w, http.StatusServiceUnavailable, errorResponse{Error: errorDetail{Code: "service_unavailable", Message: "service temporarily unavailable", RequestID: httpserver.RequestIDFromContext(r.Context())}})
 }
 
 func (h *loginHandler) writeInvalidCredentials(w http.ResponseWriter, r *http.Request) {

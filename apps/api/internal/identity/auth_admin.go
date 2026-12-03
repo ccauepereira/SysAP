@@ -35,6 +35,19 @@ func (e *authProviderFailure) Error() string { return "auth provider rejected re
 
 func (e *authProviderFailure) Unwrap() error { return errAuthUnavailable }
 
+// passwordProviderFailure contains only fixed diagnostic categories. Raw
+// provider bodies, errors, identities, passwords and tokens never reach logs.
+type passwordProviderFailure struct {
+	stage, reason string
+	status        int
+}
+
+func (e *passwordProviderFailure) Error() string { return "password identity provider unavailable" }
+func (e *passwordProviderFailure) Unwrap() error { return errAuthUnavailable }
+func passwordProviderError(stage, reason string, status int) error {
+	return &passwordProviderFailure{stage: stage, reason: reason, status: status}
+}
+
 type SupabaseAuthAdmin interface {
 	CreateUser(ctx context.Context, phone, password string) (uuid.UUID, error)
 	CreateUserWithEmail(ctx context.Context, email, phone, password string) (uuid.UUID, error)
@@ -73,15 +86,18 @@ func NewSupabaseSessionIdentityProvider() SessionIdentityProvider {
 
 func (p *supabasePasswordIdentityProvider) Authenticate(ctx context.Context, expectedSubject uuid.UUID, password string) (ProviderSession, error) {
 	if p == nil || p.auth == nil || expectedSubject == uuid.Nil || password == "" {
-		return ProviderSession{}, errLoginDenied
+		return ProviderSession{}, passwordProviderError("configuration", "invalid_configuration", 0)
 	}
 	var account struct {
 		ID    uuid.UUID `json:"id"`
 		Phone string    `json:"phone"`
 		Email string    `json:"email"`
 	}
-	if err := p.auth.getUser(ctx, expectedSubject, &account); err != nil || account.ID != expectedSubject {
-		return ProviderSession{}, errLoginDenied
+	if err := p.auth.getUser(ctx, expectedSubject, &account); err != nil {
+		return ProviderSession{}, err
+	}
+	if account.ID != expectedSubject {
+		return ProviderSession{}, passwordProviderError("admin_user", "invalid_response", 0)
 	}
 
 	payload := struct {
@@ -94,11 +110,11 @@ func (p *supabasePasswordIdentityProvider) Authenticate(ctx context.Context, exp
 	} else if account.Phone != "" {
 		payload.Phone = account.Phone
 	} else {
-		return ProviderSession{}, errLoginDenied
+		return ProviderSession{}, passwordProviderError("token", "invalid_response", 0)
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {
-		return ProviderSession{}, errLoginDenied
+		return ProviderSession{}, passwordProviderError("token", "invalid_response", 0)
 	}
 
 	endpoint := p.auth.baseURL.JoinPath("token")
@@ -107,22 +123,22 @@ func (p *supabasePasswordIdentityProvider) Authenticate(ctx context.Context, exp
 	endpoint.RawQuery = query.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.String(), bytes.NewReader(body))
 	if err != nil {
-		return ProviderSession{}, errLoginDenied
+		return ProviderSession{}, passwordProviderError("token", "invalid_response", 0)
 	}
 	req.Header.Set("apikey", p.auth.roleKey)
 	req.Header.Set("Authorization", "Bearer "+p.auth.roleKey)
 	req.Header.Set("Content-Type", "application/json")
 	response, err := p.auth.client.Do(req)
 	if err != nil {
-		return ProviderSession{}, errLoginDenied
+		return ProviderSession{}, passwordProviderError("token", "network_or_timeout", 0)
 	}
 	defer response.Body.Close()
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
-		return ProviderSession{}, errLoginDenied
+		return ProviderSession{}, passwordTokenRejection(response)
 	}
 	responseBody, err := readBounded(response.Body)
 	if err != nil {
-		return ProviderSession{}, errLoginDenied
+		return ProviderSession{}, passwordProviderError("token", "invalid_response", 0)
 	}
 	var result struct {
 		AccessToken  string `json:"access_token"`
@@ -133,11 +149,11 @@ func (p *supabasePasswordIdentityProvider) Authenticate(ctx context.Context, exp
 		} `json:"user"`
 	}
 	if json.Unmarshal(responseBody, &result) != nil || result.User.ID != expectedSubject || result.RefreshToken == "" || result.ExpiresIn <= 0 {
-		return ProviderSession{}, errLoginDenied
+		return ProviderSession{}, passwordProviderError("token", "invalid_response", 0)
 	}
 	sessionID, aal, err := parseProviderSession(result.AccessToken, expectedSubject)
 	if err != nil {
-		return ProviderSession{}, errLoginDenied
+		return ProviderSession{}, passwordProviderError("token", "invalid_response", 0)
 	}
 	return ProviderSession{
 		SubjectID: expectedSubject, SessionID: sessionID, AAL: aal,
@@ -200,23 +216,43 @@ func (s *supabaseAuthAdmin) getUser(ctx context.Context, id uuid.UUID, target an
 	endpoint := s.baseURL.JoinPath(authAdminEndpoint, id.String())
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
 	if err != nil {
-		return errAuthUnavailable
+		return passwordProviderError("admin_user", "invalid_request", 0)
 	}
 	req.Header.Set("apikey", s.roleKey)
 	req.Header.Set("Authorization", "Bearer "+s.roleKey)
 	response, err := s.client.Do(req)
 	if err != nil {
-		return errAuthUnavailable
+		return passwordProviderError("admin_user", "network_or_timeout", 0)
 	}
 	defer response.Body.Close()
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
-		return errAuthUnavailable
+		return passwordProviderError("admin_user", "request_rejected", response.StatusCode)
 	}
 	body, err := readBounded(response.Body)
 	if err != nil || json.Unmarshal(body, target) != nil {
-		return errAuthUnavailable
+		return passwordProviderError("admin_user", "invalid_response", response.StatusCode)
 	}
 	return nil
+}
+
+// Only documented credential/account rejections on the password grant are
+// denials. A gateway 401, admin 403, timeout, 429, 5xx or unknown response is an
+// operational failure; it must not be reported as a wrong user password.
+func passwordTokenRejection(response *http.Response) error {
+	body, err := readBounded(response.Body)
+	if err != nil {
+		return passwordProviderError("token", "invalid_response", response.StatusCode)
+	}
+	var failure struct {
+		Code string `json:"error_code"`
+	}
+	if json.Unmarshal(body, &failure) == nil && (response.StatusCode == 400 || response.StatusCode == 422) {
+		switch failure.Code {
+		case "invalid_credentials", "email_not_confirmed", "phone_not_confirmed", "user_banned":
+			return errLoginDenied
+		}
+	}
+	return passwordProviderError("token", "request_rejected", response.StatusCode)
 }
 
 type unavailableAuthAdmin struct{}

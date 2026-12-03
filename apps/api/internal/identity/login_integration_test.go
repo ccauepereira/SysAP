@@ -160,6 +160,41 @@ func TestLoginIntegration(t *testing.T) {
 		}
 	})
 
+	t.Run("provider outage returns 503 without counting password failures or bypassing an existing block", func(t *testing.T) {
+		fixture := createLoginFixture(t, admin, ctx, "owner", "active", "active", false)
+		defer fixture.remove(t, admin, ctx)
+		pepper := []byte("12345678901234567890123456789012")
+		provider := &loginProviderStub{err: errLoginDenied}
+		handler := newLoginHandler(pool, pepper, provider, now)
+		request := func() *httptest.ResponseRecorder {
+			return loginRequestForTest(handler, fixture.enrollment, "synthetic-password", "127.0.0.1:1010")
+		}
+		assertInvalidCredentials(t, request())
+		provider.err = passwordProviderError("admin_user", "request_rejected", 401)
+		for i := 0; i < 3; i++ {
+			response := request()
+			if response.Code != 503 {
+				t.Fatalf("provider outage returned %d, expected 503", response.Code)
+			}
+		}
+		fingerprint := loginFingerprint(pepper, "v4:127.0.0.1\x00"+fixture.enrollment)
+		var failures, sessions int
+		if err := admin.QueryRow(ctx, `select failure_count from app.security_rate_limits where key_fingerprint=$1`, fingerprint).Scan(&failures); err != nil || failures != 1 {
+			t.Fatal("provider outage changed the bad-password counter", err)
+		}
+		if err := admin.QueryRow(ctx, `select count(*) from app.auth_sessions where profile_id=$1`, fixture.profileID).Scan(&sessions); err != nil || sessions != 0 {
+			t.Fatal("provider outage created a session", err)
+		}
+		provider.err = errLoginDenied
+		assertInvalidCredentials(t, request())
+		calls := provider.calls.Load()
+		provider.err = errAuthUnavailable
+		assertInvalidCredentials(t, request())
+		if provider.calls.Load() != calls {
+			t.Fatal("existing rate-limit block was bypassed")
+		}
+	})
+
 	t.Run("RLS denies direct login tables outside the server login transaction", func(t *testing.T) {
 		err := pool.WithTransaction(ctx, func(tx pgx.Tx) error {
 			var visible int

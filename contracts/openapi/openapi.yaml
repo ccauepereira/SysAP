@@ -506,6 +506,8 @@ paths:
         confirma perfil, organização e membership no estado autoritativo local.
         Matrícula inexistente, senha inválida, suspensão, ativação pendente e
         bloqueio temporário retornam exatamente a mesma resposta 401.
+        Falha operacional de banco ou provedor Auth retorna 503, sem contar
+        indisponibilidade como senha incorreta nem remover bloqueios existentes.
       x-sysap-implementation-status: implemented
       security: []
       requestBody:

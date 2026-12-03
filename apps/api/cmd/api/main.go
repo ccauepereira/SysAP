@@ -151,7 +151,12 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	}
 	guardianHandler := identity.NewGuardianHandler(databasePool, guardianPepper, logger)
 	handler := httpserver.New(databaseChecker, logger, configuration.DatabasePingTimeout, authMiddleware, meHandler, invitationHandler, activationHandler, loginHandler, sessionHandler, mfaHandler, recoveryHandler, trainingGroupHandler, trainingSessionsHandler, athleteSessionsHandler, athleteAdminHandler, athleteNoticesHandler, generalNoticesAdminHandler, generalNoticesAthleteHandler, financeSettingsHandler, financeChargesHandler, financePaymentHandler, athleteFinanceHandler, attendanceOpenHandler, attendanceAdminHandler, attendanceAthleteHandler, evaluationsAdminHandler, evaluationsAthleteHandler, guardianHandler)
-	server := httpserver.NewServer(configuration.HTTPAddress, handler)
+	// Operational checks never accept credentials or identity identifiers from
+	// the caller, and never create a session. Render exposes only the Next port.
+	operational := http.NewServeMux()
+	operational.Handle("GET /internal/auth-readiness", identity.NewAuthReadinessHandler(logger))
+	operational.Handle("/", handler)
+	server := httpserver.NewServer(configuration.HTTPAddress, operational)
 	serverErrors := make(chan error, 1)
 
 	go func() {
