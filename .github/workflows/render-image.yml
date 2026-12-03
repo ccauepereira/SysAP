@@ -27,6 +27,12 @@ jobs:
         run: node --test infra/render/start.test.mjs
       - name: Build image
         run: docker build --file infra/render/Dockerfile --tag sysap-render:test .
+      - name: Verify system trust roots in runtime image
+        run: >-
+          docker run --rm --network none --entrypoint node sysap-render:test
+          -e "const fs = require('node:fs'); const { X509Certificate } = require('node:crypto');
+          const pem = fs.readFileSync('/etc/ssl/certs/ca-certificates.crt', 'utf8');
+          new X509Certificate(pem); console.log('System CA bundle present and parseable');"
       - name: Reject missing production configuration
         run: |
           if docker run --rm sysap-render:test; then

@@ -88,3 +88,17 @@ O log `auth provider readiness` inclui somente `ready`, `stage`, `reason` e
 `provider_status`. Use os logs privados para distinguir configuração, rejeição
 da chave e falha de transporte. O endpoint público fornece somente estados
 gerais, nunca detalhes de configuração ou mensagens brutas do provedor.
+
+## Certificados HTTPS na imagem de produção
+
+O Go usa o armazenamento de confiança do sistema. Os certificados internos do
+Node não substituem esse armazenamento para o binário Go. A imagem final slim
+precisa de `/etc/ssl/certs/ca-certificates.crt`; sem ele, Auth e JWKS falham em TLS
+antes que uma requisição HTTP alcance o Supabase. PostgreSQL pode continuar
+pronto quando sua conexão usa TLS sem verificação de CA, portanto banco pronto
+não exclui essa falha independente de HTTPS.
+
+O Dockerfile copia o pacote de CAs do estágio Go para a imagem final. A CI da
+imagem verifica a existência e o formato do certificado sem rede. A reprodução
+externa, sem chave ou senha, falha na imagem base sem esse pacote e alcança o
+endpoint HTTPS com ele. A verificação TLS permanece habilitada.

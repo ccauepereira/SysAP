@@ -15,6 +15,9 @@ RUN pnpm --filter @sysap/web build
 FROM node:24.18.0-bookworm-slim AS runtime
 ENV NODE_ENV=production
 WORKDIR /app
+# The slim Node image has Node's bundled trust roots, but no system roots for
+# the Go HTTPS client (Supabase Auth and JWKS). Keep certificate verification on.
+COPY --from=api-build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=web-build --chown=node:node /src/ /app/
 COPY --from=api-build --chown=node:node /out/sysap-api /app/sysap-api
 USER node
